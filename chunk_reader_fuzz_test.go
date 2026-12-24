@@ -45,10 +45,7 @@ func FuzzChunkReader(f *testing.F) {
 				break
 			}
 			if err != nil {
-				if utf8.Valid(data) {
-					t.Fatalf("valid UTF-8 input failed: %v", err)
-				}
-				return
+				t.Fatalf("input failed: %v", err)
 			}
 			if chunk.StartByte != wantStart {
 				t.Fatalf("chunk start mismatch: got %d, want %d", chunk.StartByte, wantStart)
@@ -63,10 +60,8 @@ func FuzzChunkReader(f *testing.F) {
 			wantStart = chunk.EndByte
 		}
 
-		if !utf8.Valid(data) {
-			return
-		}
-		if !bytes.Equal(joined.Bytes(), data) {
+		// Кожен пошкоджений байт стає U+FFFD; валідний текст лишається незмінним.
+		if joined.String() != string([]rune(string(data))) {
 			t.Fatalf("chunks do not reconstruct original input")
 		}
 		if wantStart != int64(len(data)) {
@@ -215,7 +210,13 @@ func expectedUTF8Boundary(data []byte, pos int64) bool {
 	if pos == 0 || pos == int64(len(data)) {
 		return true
 	}
-	return utf8.RuneStart(data[pos])
+	// Еталон — послідовне декодування: range рахує кожен пошкоджений байт окремо.
+	for offset := range string(data) {
+		if int64(offset) == pos {
+			return true
+		}
+	}
+	return false
 }
 
 func writeFuzzFile(t *testing.T, data []byte) string {

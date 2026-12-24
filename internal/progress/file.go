@@ -3,7 +3,18 @@ package progress
 import (
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// Антивірус або індексатор Windows може на мить утримувати файл; разом паузи тривають до 0,63 с.
+var replaceRetryDelays = []time.Duration{
+	10 * time.Millisecond,
+	20 * time.Millisecond,
+	40 * time.Millisecond,
+	80 * time.Millisecond,
+	160 * time.Millisecond,
+	320 * time.Millisecond,
+}
 
 func WriteFileReplace(path string, data []byte, perm os.FileMode) error {
 	return WriteFileReplaceWith(path, data, perm, replaceProgressFile)
@@ -50,6 +61,19 @@ func WriteFileReplaceWith(path string, data []byte, perm os.FileMode, replace fu
 
 	keepTemp = false
 	return nil
+}
+
+// retryReplace повторює заміну лише після тимчасових помилок і повертає останню з них.
+func retryReplace(replace func() error, isTransient func(error) bool, sleep func(time.Duration)) error {
+	err := replace()
+	for _, delay := range replaceRetryDelays {
+		if err == nil || !isTransient(err) {
+			return err
+		}
+		sleep(delay)
+		err = replace()
+	}
+	return err
 }
 
 func Percent(pos int64, total int64) float64 {

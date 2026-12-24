@@ -126,8 +126,9 @@ Root package лишається application layer:
 
 - `ProgressStore.Save(...)` пише JSON у user cache (`%LOCALAPPDATA%\tts-reader\progress` на Windows) за SHA-256 канонічного book path;
 - атомарна заміна файла використовується, щоб не отримати напівзаписаний progress;
+- на Windows заміна повторюється до 0,63 с, якщо файл тимчасово утримує інший процес, наприклад антивірус;
 - CLI або playback session утримує міжпроцесний lease до фінального запису, тому для однієї книги завжди є лише один writer;
-- `Load(...)` перевіряє version, UTF-8 межі, розмір, modification time і повний streaming SHA-256 fingerprint книги, щоб progress не можна було випадково застосувати до іншого тексту.
+- `Load(...)` перевіряє version, UTF-8 межі, розмір і повний streaming SHA-256 fingerprint книги, щоб progress не можна було випадково застосувати до іншого тексту.
 
 На Windows `EvalSymlinks` відновлює фактичний регістр імен, а ключ книги зберігає цей результат без Unicode case folding. Це розрізняє, зокрема, `İstanbul.txt` та `istanbul.txt`, але залишає один ключ для ASCII-аліасів того самого файла.
 

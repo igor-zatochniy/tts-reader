@@ -452,6 +452,8 @@ func publicErrorMessageForError(err error) string {
 		return "book is not readable"
 	case errors.Is(err, book.ErrNotRegular):
 		return "book must be a regular file"
+	case errors.Is(err, book.ErrNotUTF8):
+		return "book must be a UTF-8 text file"
 	case errors.Is(err, book.ErrPathRequired):
 		return "path is required"
 	case errors.Is(err, playback.ErrBookIDRequired):
@@ -500,6 +502,7 @@ func statusForError(err error) int {
 	case errors.Is(err, book.ErrPathRequired),
 		errors.Is(err, book.ErrNotReadable),
 		errors.Is(err, book.ErrNotRegular),
+		errors.Is(err, book.ErrNotUTF8),
 		errors.Is(err, playback.ErrBookIDRequired),
 		errors.Is(err, playback.ErrCurrentByteRequired),
 		errors.Is(err, progress.ErrPositionOutside),
@@ -538,6 +541,8 @@ func codeForError(err error) string {
 		return "book_not_readable"
 	case errors.Is(err, book.ErrNotRegular):
 		return "book_not_regular"
+	case errors.Is(err, book.ErrNotUTF8):
+		return "book_not_utf8"
 	case errors.Is(err, book.ErrPathRequired):
 		return "path_required"
 	case errors.Is(err, playback.ErrBookIDRequired):

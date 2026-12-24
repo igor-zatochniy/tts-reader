@@ -13,7 +13,7 @@
 - Потокове читання книги через `StreamingChunkReader` без попереднього розбиття всього файлу в пам'яті.
 - Розбиття тексту на фрагменти з урахуванням UTF-8, byte-offset прогресу і меж речень.
 - Збереження прогресу після кожного фрагмента, при TTS-помилці та при `Ctrl+C`.
-- Прив'язка progress-файлу до конкретної книги через version, book size, modification time і повний streaming SHA-256 fingerprint.
+- Прив'язка progress-файлу до конкретної книги через version, book size і повний streaming SHA-256 fingerprint; повторне збереження того самого тексту не скидає позицію.
 - Міжпроцесний lease не дозволяє двом екземплярам застосунку одночасно перезаписувати progress однієї книги.
 - Зберігання progress за замовчуванням у user cache (`%LOCALAPPDATA%\tts-reader\progress` на Windows), а не поруч із книгою.
 - Валідація файлу прогресу, `-chunk`, `-tts-timeout` і UTF-8 меж перед відновленням читання.
@@ -41,6 +41,7 @@ Next chunk
 ## Вимоги
 
 - Windows 10/11.
+- Книга у кодуванні UTF-8. Поодинокі пошкоджені байти замінюються на `�` і не зупиняють читання; файли в UTF-16, Windows-1251 та інших кодуваннях відхиляються (`book_not_utf8` у HTTP API).
 - Go 1.26.10 або сумісний patched toolchain.
 - PowerShell із доступом до `System.Speech`.
 - Книги на локальному fixed disk або RAM disk. UNC, mapped network drives, device paths та знімні носії не підтримуються; мережеву книгу спочатку потрібно перенести на локальний диск.
@@ -154,7 +155,7 @@ Security model:
 - HTTP API не приймає `save_file` і не повертає абсолютні filesystem paths; progress-файл є внутрішньою деталлю застосунку.
 - Повторна реєстрація того самого канонічного book path повертає наявний `book_id` і оновлює файлові метадані без дублювання запису.
 - Книга стартує тільки якщо файл не змінився після реєстрації: перевіряються size, modification time і повний streaming SHA-256 fingerprint.
-- Progress відновлюється тільки якщо JSON належить цій самій книзі: перевіряються version, position unit, book size, modification time і book fingerprint.
+- Progress відновлюється тільки якщо JSON належить цій самій книзі: перевіряються version, position unit, book size і book fingerprint. Після зміни тексту зареєструй книгу повторно та задай нову позицію через `PUT /api/v1/playback/position`.
 - Progress-файл має одного writer: CLI або playback session утримує міжпроцесний lease до остаточного збереження позиції.
 - Помилки API повертаються у структурованому форматі `{ "code": "...", "error": "..." }`; `Stop` повертає playback snapshot навіть якщо progress не вдалося зберегти.
 - JSON endpoints перевіряють `Content-Type: application/json`, unknown fields, required fields, UTF-8 byte positions і межі `chunk_size`.
@@ -242,7 +243,7 @@ position.updated
 | --- | --- | --- |
 | `-book` | `book.txt` | Шлях до текстового файлу книги. |
 | `-save` | user cache | Шлях до JSON-файлу прогресу; за замовчуванням `%LOCALAPPDATA%\tts-reader\progress\<path-sha256>.json`. |
-| `-start` | empty | Фраза для старту, яка ігнорує збережену позицію після перевірки, що progress належить поточній книзі. |
+| `-start` | empty | Фраза для старту, яка ігнорує збережену позицію після перевірки, що progress належить поточній книзі. Якщо фразу не знайдено, програма завершується з помилкою і не змінює progress. |
 | `-voice` | empty | Точна назва голосу Windows SAPI. |
 | `-chunk` | `250` | Максимальний розмір фрагмента в символах. |
 | `-tts-timeout` | `2m0s` | Максимальний час очікування одного TTS-фрагмента. |

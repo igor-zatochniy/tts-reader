@@ -18,6 +18,16 @@ func TestProgressFuzzFixtureRestoresRealBookPositions(t *testing.T) {
 	}
 }
 
+func TestProgressRestoresWhenOnlyModificationTimeChanged(t *testing.T) {
+	app, b := newProgressLoadFixture(t, []byte("Аудіо 😀."))
+	p := progresspkg.ProgressForBook(b, 2)
+	p.BookModifiedAtUnixNano++
+	pos, hasSave, err := loadProgressData(t, app, mustProgressJSON(t, p))
+	if err != nil || pos != 2 || !hasSave {
+		t.Fatalf("той самий текст з іншим mtime відхилено: position=%d, hasSave=%v, err=%v", pos, hasSave, err)
+	}
+}
+
 func TestProgressFuzzFixtureRejectsInvalidProgress(t *testing.T) {
 	app, b := newProgressLoadFixture(t, []byte("Аудіо 😀."))
 	cases := []struct {
@@ -29,7 +39,6 @@ func TestProgressFuzzFixtureRejectsInvalidProgress(t *testing.T) {
 		{"negative", func(p *progresspkg.Progress) { p.LastPosition = -1 }},
 		{"past_eof", func(p *progresspkg.Progress) { p.LastPosition = b.Size + 1 }},
 		{"wrong_fingerprint", func(p *progresspkg.Progress) { p.BookFingerprint = "wrong" }},
-		{"wrong_mtime", func(p *progresspkg.Progress) { p.BookModifiedAtUnixNano++ }},
 		{"wrong_size", func(p *progresspkg.Progress) { p.BookSize++ }},
 		{"wrong_version", func(p *progresspkg.Progress) { p.Version-- }},
 		{"wrong_unit", func(p *progresspkg.Progress) { p.PositionUnit = "runes" }},

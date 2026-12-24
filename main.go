@@ -112,6 +112,10 @@ func runWithOptions(args []string, stdout, stderr io.Writer, makeSpeaker tts.Spe
 	}()
 
 	bookIdentity, err := book.InspectFileContext(app.ctx, cfg.BookFile)
+	if errors.Is(err, book.ErrNotUTF8) {
+		fmt.Fprintf(stderr, "Помилка: файл книги %q не є текстом у кодуванні UTF-8; збережи його в UTF-8 і повтори запуск\n", cfg.BookFile)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "Помилка: не вдалося прочитати файл книги %q: %v\n", cfg.BookFile, err)
 		return 1
@@ -304,8 +308,8 @@ func (a *App) resolveStartPosition(savedPos int64, hasSave bool) (int64, error) 
 			return 0, fmt.Errorf("не вдалося знайти стартову фразу: %w", err)
 		}
 		if !found {
-			fmt.Fprintln(a.stdout, "Фразу не знайдено. Старт з початку.")
-			return 0, nil
+			// Старт з початку перезаписав би збережену позицію, тому помилка у фразі має зупиняти запуск.
+			return 0, fmt.Errorf("стартову фразу %q не знайдено; збережений прогрес не змінено", a.cfg.StartPhrase)
 		}
 		fmt.Fprintln(a.stdout, "Фразу знайдено. Починаю читання з неї.")
 		return idx, nil
@@ -340,7 +344,7 @@ func (a *App) loadProgress(bookIdentity book.FileIdentity) (int64, bool, error) 
 	if err != nil {
 		switch {
 		case errors.Is(err, progress.ErrBookMismatch):
-			return 0, false, fmt.Errorf("файл прогресу належить іншій книзі")
+			return 0, false, fmt.Errorf("файл прогресу %q належить іншій книзі або попередній версії тексту; щоб почати книгу заново, видали цей файл або вкажи інший через -save", a.cfg.SaveFile)
 		case errors.Is(err, progress.ErrPositionOutside):
 			return 0, false, fmt.Errorf("файл прогресу має позицію поза межами книги: %d", p.LastPosition)
 		case errors.Is(err, progress.ErrFormat):

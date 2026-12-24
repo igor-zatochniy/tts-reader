@@ -3,7 +3,9 @@
 package progress
 
 import (
+	"errors"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -24,6 +26,12 @@ func replaceProgressFile(tmpName string, targetName string) error {
 		return err
 	}
 
+	return retryReplace(func() error {
+		return moveFileReplace(tmpPtr, targetPtr)
+	}, isTransientReplaceError, time.Sleep)
+}
+
+func moveFileReplace(tmpPtr *uint16, targetPtr *uint16) error {
 	result, _, callErr := procMoveFileExW.Call(
 		uintptr(unsafe.Pointer(tmpPtr)),
 		uintptr(unsafe.Pointer(targetPtr)),
@@ -36,4 +44,11 @@ func replaceProgressFile(tmpName string, targetName string) error {
 		return callErr
 	}
 	return syscall.EINVAL
+}
+
+// isTransientReplaceError: MoveFileEx повертає access denied і тоді, коли target відкрито іншим процесом.
+func isTransientReplaceError(err error) bool {
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED) ||
+		errors.Is(err, windowsErrorSharingViolation) ||
+		errors.Is(err, windowsErrorLockViolation)
 }

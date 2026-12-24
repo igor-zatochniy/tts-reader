@@ -110,13 +110,12 @@ func (r *StreamingReader) Next() (Chunk, error) {
 	return chunk, nil
 }
 
+// readChunkRune замінює пошкоджений байт на U+FFFD, але рахує його як один байт книги.
+// Так один дефект не блокує решту тексту, а byte-позиції відповідають файлу.
 func readChunkRune(reader *bufio.Reader, startByte int64) (chunkRune, error) {
 	value, size, err := reader.ReadRune()
 	if err != nil {
 		return chunkRune{}, err
-	}
-	if value == utf8.RuneError && size == 1 {
-		return chunkRune{}, fmt.Errorf("книга містить некоректний UTF-8 на byte offset %d", startByte)
 	}
 	return chunkRune{value: value, size: size, startByte: startByte}, nil
 }
@@ -215,6 +214,8 @@ func equalRunes(left []rune, right []rune) bool {
 	return true
 }
 
+// IsFileUTF8Boundary повертає false лише для позиції всередині коректного UTF-8 символу.
+// Після пошкодженого байта позиція є межею, навіть якщо наступний байт схожий на продовження символу.
 func IsFileUTF8Boundary(path string, pos int64, size int64) (bool, error) {
 	if pos < 0 || pos > size {
 		return false, nil
@@ -229,14 +230,23 @@ func IsFileUTF8Boundary(path string, pos int64, size int64) (bool, error) {
 	}
 	defer file.Close()
 
-	if _, err := file.Seek(pos, io.SeekStart); err != nil {
+	// Символ, що накриває pos, починається не далі ніж за UTFMax-1 байтів перед нею.
+	const around = utf8.UTFMax - 1
+	before := int(min(pos, around))
+	var buf [2 * around]byte
+	n, err := file.ReadAt(buf[:before+around], pos-int64(before))
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
-	var buf [1]byte
-	if _, err := io.ReadFull(file, buf[:]); err != nil {
-		return false, err
+	if n <= before {
+		return false, io.ErrUnexpectedEOF
 	}
-	return utf8.RuneStart(buf[0]), nil
+	for i := 0; i < before; i++ {
+		if _, size := utf8.DecodeRune(buf[i:n]); i+size > before {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func PreviewTextFromFile(path string, start int64, limit int) (string, error) {

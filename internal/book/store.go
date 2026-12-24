@@ -21,6 +21,7 @@ var (
 	ErrNotRegular   = errors.New("book must be a regular file")
 	ErrPathRequired = errors.New("path required")
 	ErrNotLocal     = errors.New("book must be on a local fixed disk")
+	ErrNotUTF8      = errors.New("book must be UTF-8 text")
 )
 
 // Скасований kernel I/O може ще виконуватися; його slot звільняє лише власник handle.
@@ -406,6 +407,7 @@ func inspectOpenFileContext(ctx context.Context, file *os.File) (FileIdentity, e
 	}
 
 	hash := sha256.New()
+	var encoding encodingStats
 	buffer := make([]byte, 128<<10)
 	var bytesRead int64
 	for {
@@ -415,6 +417,7 @@ func inspectOpenFileContext(ctx context.Context, file *os.File) (FileIdentity, e
 		read, readErr := file.Read(buffer)
 		if read > 0 {
 			_, _ = hash.Write(buffer[:read])
+			encoding.add(buffer[:read])
 			bytesRead += int64(read)
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -439,6 +442,9 @@ func inspectOpenFileContext(ctx context.Context, file *os.File) (FileIdentity, e
 	}
 	if bytesRead != info.Size() || afterRead.Size() != info.Size() || !afterRead.ModTime().Equal(info.ModTime()) {
 		return FileIdentity{}, fmt.Errorf("%w: file changed while calculating fingerprint", ErrModified)
+	}
+	if !encoding.looksLikeUTF8() {
+		return FileIdentity{}, ErrNotUTF8
 	}
 
 	return FileIdentity{

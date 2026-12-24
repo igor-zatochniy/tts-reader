@@ -83,7 +83,7 @@
 ### Progress file
 
 - Progress записується локально в JSON.
-- Progress прив'язаний до конкретної книги через version, size, modification time і повний streaming SHA-256 fingerprint.
+- Progress прив'язаний до конкретної книги через version, size і повний streaming SHA-256 fingerprint.
 - Використовується атомарна заміна файла.
 - Міжпроцесний lease утримується протягом усієї CLI або API playback-сесії, тому два процеси не можуть відкотити позицію один одного.
 - Тимчасовий файл не має бути кінцевим джерелом істини.

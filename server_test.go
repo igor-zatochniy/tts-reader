@@ -64,6 +64,15 @@ func TestLocalAPIRegistersBooksAndListsVoices(t *testing.T) {
 	}
 }
 
+func TestLocalAPIRejectsBookInOtherEncoding(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	// "Привіт, світе." у Windows-1251.
+	bookPath := writeTempBook(t, "\xcf\xf0\xe8\xe2\xb3\xf2, \xf1\xe2\xb3\xf2\xe5.")
+
+	rec := performJSON(t, api.Routes(), http.MethodPost, "/api/v1/books", apidto.AddBookRequest{Path: bookPath})
+	assertErrorCode(t, rec, http.StatusBadRequest, "book_not_utf8")
+}
+
 func TestLocalAPIServesDashboard(t *testing.T) {
 	api := newTestLocalAPI(t, nil)
 

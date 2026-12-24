@@ -187,8 +187,9 @@ func ValidateForBook(book book.Book, progress Progress, currentSize int64) (int6
 	if progress.PositionUnit != Unit {
 		return 0, fmt.Errorf("%w: position unit %q", ErrFormat, progress.PositionUnit)
 	}
+	// Час зміни не порівнюємо: size і повний SHA-256 вже доводять, що текст той самий,
+	// а mtime змінюється і після повторного збереження чи відновлення файла без правок.
 	if progress.BookSize != currentSize ||
-		progress.BookModifiedAtUnixNano != book.File.ModifiedAt.UnixNano() ||
 		progress.BookFingerprint != book.File.Fingerprint {
 		return 0, ErrBookMismatch
 	}

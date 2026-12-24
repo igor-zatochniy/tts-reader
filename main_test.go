@@ -683,6 +683,111 @@ func TestRunDoesNotSpeakSameSizeBookEdit(t *testing.T) {
 	}
 }
 
+func TestRunStartPhraseNotFoundPreservesSavedProgress(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "book.txt")
+	save := filepath.Join(dir, "save.json")
+	mustWriteFile(t, book, "Перший розділ. Другий розділ.")
+	pos := int64(len("Перший розділ. "))
+	mustWriteProgress(t, save, progressForPath(t, book, save, pos))
+
+	speakerCalls := 0
+	var stdout, stderr bytes.Buffer
+	code := runWithOptions([]string{"-book", book, "-save", save, "-start", "Третій"}, &stdout, &stderr, testSpeaker(func(string) error {
+		speakerCalls++
+		return nil
+	}), false)
+
+	if code != 1 || speakerCalls != 0 {
+		t.Fatalf("очікував відмову без озвучення: code=%d, calls=%d", code, speakerCalls)
+	}
+	if !strings.Contains(stderr.String(), "Третій") || !strings.Contains(stderr.String(), "не знайдено") {
+		t.Fatalf("очікував помилку з фразою, stderr=%q", stderr.String())
+	}
+	assertSavedPosition(t, save, pos)
+}
+
+func TestRunResumesBookAfterModificationTimeChange(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "book.txt")
+	save := filepath.Join(dir, "save.json")
+	mustWriteFile(t, book, "Перший розділ. Другий розділ.")
+	mustWriteProgress(t, save, progressForPath(t, book, save, int64(len("Перший розділ. "))))
+	changed := time.Now().Add(time.Hour)
+	if err := os.Chtimes(book, changed, changed); err != nil {
+		t.Fatalf("не вдалося змінити mtime: %v", err)
+	}
+
+	var spoken []string
+	var stdout, stderr bytes.Buffer
+	code := runWithOptions([]string{"-book", book, "-save", save}, &stdout, &stderr, testSpeaker(func(text string) error {
+		spoken = append(spoken, text)
+		return nil
+	}), false)
+	if code != 0 || strings.Join(spoken, "") != "Другий розділ." {
+		t.Fatalf("читання не продовжилося: code=%d, spoken=%q, stderr=%q", code, spoken, stderr.String())
+	}
+}
+
+func TestRunMismatchedProgressErrorNamesFile(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "book.txt")
+	save := filepath.Join(dir, "save.json")
+	mustWriteFile(t, book, "Стара версія.")
+	mustWriteProgress(t, save, progressForPath(t, book, save, 0))
+	mustWriteFile(t, book, "Нова версія тексту.")
+
+	var stdout, stderr bytes.Buffer
+	code := runWithOptions([]string{"-book", book, "-save", save}, &stdout, &stderr, testSpeaker(nil), false)
+	if code != 1 || !strings.Contains(stderr.String(), "save.json") || !strings.Contains(stderr.String(), "-save") {
+		t.Fatalf("помилка не пояснює, як почати заново: code=%d, stderr=%q", code, stderr.String())
+	}
+}
+
+// Книгу з пошкодженими байтами можна дочитати, перериваючись після кожного фрагмента.
+func TestRunReadsAndResumesBookWithDamagedBytes(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "book.txt")
+	save := filepath.Join(dir, "save.json")
+	content := strings.Repeat("Ціле речення. ", 4) + "Би\xffті.\x80\x80\xd0. Кінець.\xe2\x82"
+	mustWriteFile(t, book, content)
+
+	var heard strings.Builder
+	for run := 0; ; run++ {
+		if run > 2*len(content) {
+			t.Fatal("читання не просувається")
+		}
+		calls := 0
+		var stdout, stderr bytes.Buffer
+		code := runWithOptions([]string{"-book", book, "-save", save, "-chunk", "3"}, &stdout, &stderr, testSpeaker(func(text string) error {
+			if calls++; calls > 1 {
+				return errors.New("перервано")
+			}
+			heard.WriteString(text)
+			return nil
+		}), false)
+		if code == 0 {
+			break
+		}
+		if !strings.Contains(stderr.String(), "перервано") {
+			t.Fatalf("запуск %d не зміг продовжити: %s", run, stderr.String())
+		}
+	}
+	if want := string([]rune(content)); heard.String() != want {
+		t.Fatalf("озвучено %q, очікував %q", heard.String(), want)
+	}
+
+	var spoken []string
+	var stdout, stderr bytes.Buffer
+	code := runWithOptions([]string{"-book", book, "-save", save, "-start", "Кінець"}, &stdout, &stderr, testSpeaker(func(text string) error {
+		spoken = append(spoken, text)
+		return nil
+	}), false)
+	if code != 0 || !strings.HasPrefix(strings.Join(spoken, ""), "Кінець.") {
+		t.Fatalf("-start після пошкоджених байтів не працює: code=%d, spoken=%q, stderr=%q", code, spoken, stderr.String())
+	}
+}
+
 func TestRunRejectsInvalidUTF8Book(t *testing.T) {
 	dir := t.TempDir()
 	book := filepath.Join(dir, "book.txt")

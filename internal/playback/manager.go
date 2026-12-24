@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -799,6 +800,11 @@ func (m *PlaybackManager) finalizeSession(session *playbackSession, book bookpkg
 	session.finalErr = finalErr
 	m.publishLocked(eventType)
 	m.mu.Unlock()
+
+	// Клієнт бачить лише error_code, тому повна причина має залишитися в журналі сервера.
+	if finalErr != nil {
+		log.Printf("playback %s: %v", book.ID, finalErr)
+	}
 }
 
 func terminalEngineStopError(err error) error {
