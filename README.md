@@ -42,7 +42,7 @@ Next chunk
 
 - Windows 10/11.
 - Книга у кодуванні UTF-8. Поодинокі пошкоджені байти замінюються на `�` і не зупиняють читання; файли в UTF-16, Windows-1251 та інших кодуваннях відхиляються (`book_not_utf8` у HTTP API).
-- Go 1.26.10 або сумісний patched toolchain.
+- Go 1.26.12 або сумісний patched toolchain.
 - PowerShell із доступом до `System.Speech`.
 - Книги на локальному fixed disk або RAM disk. UNC, mapped network drives, device paths та знімні носії не підтримуються; мережеву книгу спочатку потрібно перенести на локальний диск.
 
