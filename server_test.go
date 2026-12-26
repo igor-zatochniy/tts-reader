@@ -83,7 +83,8 @@ func TestLocalAPIServesDashboard(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Audiobook TTS Reader") {
 		t.Fatalf("dashboard не містить назву застосунку")
 	}
-	if !strings.Contains(rec.Body.String(), `history.replaceState({}, document.title, "/")`) {
+	rec = performJSON(t, api.Routes(), http.MethodGet, "/assets/player.js", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `history.replaceState({}, document.title, "/")`) {
 		t.Fatalf("dashboard не прибирає token з адресного рядка")
 	}
 	if !strings.Contains(rec.Body.String(), "sessionStorage.setItem(tokenStorageKey, queryToken)") ||
@@ -94,8 +95,8 @@ func TestLocalAPIServesDashboard(t *testing.T) {
 	if strings.Contains(rec.Body.String(), ".innerHTML") || !strings.Contains(rec.Body.String(), "option.textContent = voice") {
 		t.Fatalf("dashboard має створювати voice options через безпечний DOM API")
 	}
-	if !strings.Contains(rec.Body.String(), "maxEventLogEntries = 300") || !strings.Contains(rec.Body.String(), "eventLog.length = maxEventLogEntries") {
-		t.Fatalf("dashboard має обмежувати історію SSE-подій")
+	if !strings.Contains(rec.Body.String(), "playback.snapshot") || strings.Contains(rec.Body.String(), "eventLog") {
+		t.Fatalf("панель має відновлювати стан без накопичення журналу подій")
 	}
 
 	rec = performJSON(t, api.Routes(), http.MethodGet, "/api/openapi.yaml", nil)

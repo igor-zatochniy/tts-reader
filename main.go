@@ -38,8 +38,14 @@ type App struct {
 }
 
 func main() {
+	if desktopLauncher != nil && len(os.Args) == 1 {
+		os.Exit(desktopLauncher())
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, newSpeaker))
 }
+
+// Лише збірка з тегом desktop запускає вікно без аргументів.
+var desktopLauncher func() int
 
 func run(args []string, stdout, stderr io.Writer, makeSpeaker tts.SpeakerFactory) int {
 	return runWithOptions(args, stdout, stderr, makeSpeaker, true)

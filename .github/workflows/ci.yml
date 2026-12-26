@@ -101,3 +101,10 @@ jobs:
 
       - name: Build
         run: go build ./...
+
+      - name: Desktop build and verification
+        shell: pwsh
+        run: ./scripts/Build-Windows.ps1
+
+      - name: Verify desktop dependencies
+        run: govulncheck -tags desktop ./...

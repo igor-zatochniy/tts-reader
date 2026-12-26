@@ -18,15 +18,16 @@ import (
 
 func newSpeaker(cfg tts.Config) tts.SpeakFunc {
 	return func(ctx context.Context, text string) error {
-		return speakWindows(ctx, text, cfg.Voice, cfg.TTSTimeout)
+		return speakWindows(ctx, text, cfg)
 	}
 }
 
-func speakWindows(parent context.Context, text string, voice string, timeout time.Duration) error {
+func speakWindows(parent context.Context, text string, cfg tts.Config) error {
+	timeout := cfg.TTSTimeout
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newSpeakWindowsCommand(ctx, text, voice)
+	cmd := newSpeakWindowsCommand(ctx, text, cfg)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
@@ -42,11 +43,16 @@ func speakWindows(parent context.Context, text string, voice string, timeout tim
 	return nil
 }
 
-func newSpeakWindowsCommand(ctx context.Context, text string, voice string) *exec.Cmd {
+func newSpeakWindowsCommand(ctx context.Context, text string, cfg tts.Config) *exec.Cmd {
+	volume := 100
+	if cfg.Volume != nil {
+		volume = *cfg.Volume
+	}
 	psScript := "$ErrorActionPreference = 'Stop'; " +
 		"[Console]::InputEncoding = [Text.Encoding]::UTF8; " +
 		"Add-Type -AssemblyName System.Speech; " +
 		"$speak = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
+		fmt.Sprintf("$speak.Rate = %d; $speak.Volume = %d; ", cfg.Rate, volume) +
 		"$voice64 = [Environment]::GetEnvironmentVariable('AUDIOBOOK_TTS_VOICE_B64'); " +
 		"if (![string]::IsNullOrEmpty($voice64)) { " +
 		"$voice = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($voice64)); " +
@@ -60,7 +66,7 @@ func newSpeakWindowsCommand(ctx context.Context, text string, voice string) *exe
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Stdin = strings.NewReader(text)
-	cmd.Env = append(cleanTTSEnvironment(os.Environ()), "AUDIOBOOK_TTS_VOICE_B64="+base64.StdEncoding.EncodeToString([]byte(voice)))
+	cmd.Env = append(cleanTTSEnvironment(os.Environ()), "AUDIOBOOK_TTS_VOICE_B64="+base64.StdEncoding.EncodeToString([]byte(cfg.Voice)))
 	return cmd
 }
 
@@ -82,6 +88,7 @@ func cleanTTSEnvironment(env []string) []string {
 
 func listVoices(parent context.Context) ([]string, error) {
 	psScript := "$ErrorActionPreference = 'Stop'; " +
+		"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
 		"Add-Type -AssemblyName System.Speech; " +
 		"$speak = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
 		"$speak.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"

@@ -25,19 +25,19 @@ func TestWindowsSAPISpeakSmoke(t *testing.T) {
 		t.Skip("встановіть RUN_WINDOWS_SAPI_SMOKE=1; тест відтворює звук у Windows Desktop-сесії")
 	}
 	t.Run("Unicode", func(t *testing.T) {
-		if err := speakWindows(context.Background(), "Перевірка звуку. Unicode text: café, 😀.", "", 30*time.Second); err != nil {
+		if err := speakWindows(context.Background(), "Перевірка звуку. Unicode text: café, 😀.", tts.Config{TTSTimeout: 30 * time.Second}); err != nil {
 			t.Fatalf("SAPI не озвучив Unicode: %v", err)
 		}
 	})
 	t.Run("MissingVoice", func(t *testing.T) {
-		err := speakWindows(context.Background(), "Voice test.", "tts-reader-missing-voice-6b615f90", 15*time.Second)
+		err := speakWindows(context.Background(), "Voice test.", tts.Config{Voice: "tts-reader-missing-voice-6b615f90", TTSTimeout: 15 * time.Second})
 		if err == nil || errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("SAPI не відхилив невідомий голос: %v", err)
 		}
 	})
 	t.Run("Timeout", func(t *testing.T) {
 		started := time.Now()
-		err := speakWindows(context.Background(), strings.Repeat("This is a long speech test. ", 300), "", 2*time.Second)
+		err := speakWindows(context.Background(), strings.Repeat("This is a long speech test. ", 300), tts.Config{TTSTimeout: 2 * time.Second})
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 10*time.Second {
 			t.Fatalf("SAPI timeout не завершив процес вчасно: %v", err)
 		}
@@ -67,7 +67,7 @@ func testWindowsSAPIStopPreservesProgress(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(ctx, cfg.TTSTimeout)
 			defer cancel()
-			cmd := newSpeakWindowsCommand(ctx, text, cfg.Voice)
+			cmd := newSpeakWindowsCommand(ctx, text, cfg)
 			// Маркер у тесті підтверджує ініціалізацію SAPI перед скасуванням реального Speak.
 			i := len(cmd.Args) - 1
 			cmd.Args[i] = strings.Replace(cmd.Args[i], "$speak.Speak($rawText)",

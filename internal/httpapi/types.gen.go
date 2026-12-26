@@ -20,6 +20,7 @@ const (
 	PlaybackEventTypePlaybackStopping PlaybackEventType = "playback.stopping"
 	PlaybackEventTypePositionUpdated  PlaybackEventType = "position.updated"
 	PlaybackEventTypeProgressUpdated  PlaybackEventType = "progress.updated"
+	PlaybackEventTypeSpeechProgress   PlaybackEventType = "speech.progress"
 )
 
 // Valid indicates whether the value is a known member of the PlaybackEventType enum.
@@ -46,6 +47,8 @@ func (e PlaybackEventType) Valid() bool {
 	case PlaybackEventTypePositionUpdated:
 		return true
 	case PlaybackEventTypeProgressUpdated:
+		return true
+	case PlaybackEventTypeSpeechProgress:
 		return true
 	default:
 		return false
@@ -155,8 +158,11 @@ type PlaybackState struct {
 	Error           string                 `json:"error,omitempty,omitzero"`
 	ErrorCode       PlaybackStateErrorCode `json:"error_code,omitempty,omitzero"`
 	ProgressPercent float64                `json:"progress_percent"`
-	State           PlaybackStateState     `json:"state"`
-	Voice           string                 `json:"voice,omitempty,omitzero"`
+
+	// SpokenByte Transient spoken word offset in UTF-8 bytes. Defaults to current_byte.
+	SpokenByte int64              `json:"spoken_byte,omitempty,omitzero"`
+	State      PlaybackStateState `json:"state"`
+	Voice      string             `json:"voice,omitempty,omitzero"`
 }
 
 // PlaybackStateErrorCode defines model for PlaybackState.ErrorCode.
@@ -178,8 +184,12 @@ type StartPlaybackRequest struct {
 	BookID    string `json:"book_id"`
 	ChunkSize *int   `json:"chunk_size,omitempty"`
 
+	// Rate Windows SAPI speech rate, zero is normal.
+	Rate int `json:"rate,omitempty,omitzero"`
+
 	// Voice Example: Microsoft Irina Desktop
-	Voice string `json:"voice,omitempty,omitzero"`
+	Voice  string `json:"voice,omitempty,omitzero"`
+	Volume *int   `json:"volume,omitempty"`
 }
 
 // Voice defines model for Voice.

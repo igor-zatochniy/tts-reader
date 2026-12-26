@@ -1,6 +1,23 @@
-# Audiobook TTS Reader
+# Folio | Audiobook TTS Reader
 
-Консольний інструмент на Go для озвучення текстових книг у Windows Desktop із автоматичним збереженням прогресу.
+Слухайте книжки, статті й нотатки голосами Windows. Стежте за підсвіченим уривком або закрийте книгу й поверніться до неї пізніше. Текст та прогрес залишаються на вашому комп'ютері.
+
+![Бібліотека Folio з шістьма книжками та плеєром](docs/folio.png)
+
+## Перший запуск
+
+Відкрийте `Folio.exe` на Windows 10/11 x64. Потрібні Microsoft Edge WebView2 Runtime, Windows PowerShell та локальний голос SAPI для мови книги. Встановлювати Go для читання не потрібно.
+
+1. Натисніть **Play book** для першої з шести англомовних книжок або **Add book** для власної. Можна перетягнути файл TXT чи MD у кодуванні UTF-8 (до 16 МіБ) або вставити текст. Markdown читається як звичайний текст.
+2. Виберіть голос, темп і гучність. **Read along** підсвічує речення за подіями голосу. Ручна прокрутка зупиняє стеження, **Back to voice** повертає до поточного речення. Натисніть назву розділу в плеєрі, щоб перейти до іншого.
+3. Пауза й зміна гучності не перезапускають озвучення. Після зупинки, закриття або зміни голосу, темпу чи довжини фрагмента читання починається з останнього незавершеного фрагмента. Час і крок перемотування приблизні. Таймер діє, доки панель відкрита.
+4. Під час прослуховування можна переглядати інші обкладинки без зупинки книги. Кнопка розгортання відкриває повноекранний плеєр. У режимі читання доступні чотири теми, три шрифти, ширина колонки та міжрядковий інтервал.
+
+[Повноекранний плеєр](docs/cinema.png) · [Режим читання](docs/reading.png)
+
+Folio зберігає копії імпортованих текстів у `%LOCALAPPDATA%\tts-reader\library`. Однаковий текст використовує одну копію. **Settings → Remove this book** видаляє вибрану імпортовану копію після підтвердження, але не оригінал чи позицію відтворення. CLI читає оригінальний шлях і має окрему позицію. Вікно програми зупиняє відтворення під час закриття. Для CLI та API використовуйте `tts-reader-windows-amd64.exe`.
+
+[Джерела видань](editions/README.md) · [Ліцензії залежностей](ui/assets/licenses.txt)
 
 ## Платформа
 
@@ -42,8 +59,8 @@ Next chunk
 
 - Windows 10/11.
 - Книга у кодуванні UTF-8. Поодинокі пошкоджені байти замінюються на `�` і не зупиняють читання; файли в UTF-16, Windows-1251 та інших кодуваннях відхиляються (`book_not_utf8` у HTTP API).
-- Go 1.26.12 або сумісний patched toolchain.
-- PowerShell із доступом до `System.Speech`.
+- Для збірки: Go 1.26.12 або сумісний patched toolchain, для значка Windows також потрібен `windres` із MinGW-w64.
+- Windows PowerShell із доступом до `System.Speech`. Для Folio та `serve` потрібен дозволений `Add-Type` для вбудованого адаптера подій .NET.
 - Книги на локальному fixed disk або RAM disk. UNC, mapped network drives, device paths та знімні носії не підтримуються; мережеву книгу спочатку потрібно перенести на локальний диск.
 
 Перевірка fingerprint скасовується через context. Якщо драйвер завис усередині файлового I/O, caller повертається після скасування, але worker закриє handle лише після повернення I/O. Одночасно допускається не більше чотирьох inspection workers; очікування вільного slot також можна скасувати. Це не гарантія примусового переривання несправного драйвера.
@@ -57,14 +74,16 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Workflow `.github/workflows/release.yml` збирає Windows amd64 binary і додає до Release два файли:
+Workflow `.github/workflows/release.yml` збирає обидві версії для Windows amd64 і додає до Release чотири файли:
 
 ```text
+Folio.exe
+Folio.exe.sha256
 tts-reader-windows-amd64.exe
 tts-reader-windows-amd64.exe.sha256
 ```
 
-Публікація відбувається через `draft → upload → download/verify → publish`. Workflow перевіряє SHA256 обох завантажених артефактів і відповідність remote tag перевіреному commit. Збій upload залишає чернетку; rerun може замінювати файли лише в чернетці. Уже опублікований Release перевіряється без зміни його assets; для іншої збірки потрібен новий tag `vMAJOR.MINOR.PATCH`.
+Публікація відбувається через `draft → upload → download/verify → publish`. Workflow перевіряє SHA256 кожного артефакту та відповідність remote tag перевіреному commit. Збій upload залишає чернетку; rerun може замінювати файли лише в чернетці. Уже опублікований Release перевіряється без зміни його assets; для іншої збірки потрібен новий tag `vMAJOR.MINOR.PATCH`.
 
 Перевірка checksum після завантаження:
 
@@ -74,6 +93,15 @@ Get-Content .\tts-reader-windows-amd64.exe.sha256
 ```
 
 ## Запуск із вихідного коду
+
+Віконна версія та CLI:
+
+```powershell
+pwsh -NoProfile -File scripts/Build-Windows.ps1
+.\dist\Folio.exe
+```
+
+Прочитати локальний файл через CLI:
 
 ```powershell
 go run . read -book book.txt
@@ -170,7 +198,7 @@ Endpoints:
 | `GET` | `/api/v1/books` | Список книг, зареєстрованих у поточному процесі. |
 | `POST` | `/api/v1/playback` | Запустити читання книги. |
 | `GET` | `/api/v1/playback` | Поточний стан playback. |
-| `POST` | `/api/v1/playback/pause` | Пауза між TTS-фрагментами. |
+| `POST` | `/api/v1/playback/pause` | Призупиняє поточне озвучення Windows SAPI. |
 | `POST` | `/api/v1/playback/resume` | Продовжити читання. |
 | `POST` | `/api/v1/playback/stop` | Зупинити читання і зберегти позицію. |
 | `PUT` | `/api/v1/playback/position` | Змінити byte-позицію читання. |
@@ -192,6 +220,8 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/books `
 {
   "book_id": "book-1",
   "voice": "Microsoft Irina Desktop",
+  "rate": 0,
+  "volume": 100,
   "chunk_size": 400
 }
 ```
@@ -225,6 +255,7 @@ SSE event types:
 playback.snapshot
 playback.started
 chunk.started
+speech.progress
 progress.updated
 playback.paused
 playback.resumed
@@ -235,7 +266,7 @@ playback.failed
 position.updated
 ```
 
-Кожна SSE-подія має monotonic `seq` і SSE `id`. `chunk.started` та `progress.updated` є best-effort подіями: якщо клієнт не встигає читати потік, такі проміжні оновлення можуть бути пропущені. Lifecycle-події (`playback.failed`, `playback.finished`, `playback.stopped` тощо) не відкидаються мовчки: переповнений клієнт відключається, EventSource перепідключається і одразу отримує актуальний `playback.snapshot`. SSE stream також надсилає heartbeat comments.
+Кожна SSE-подія має monotonic `seq` і SSE `id`. `chunk.started`, `speech.progress` та `progress.updated` є best-effort подіями: якщо клієнт не встигає читати потік, такі проміжні оновлення можуть бути пропущені. Lifecycle-події (`playback.failed`, `playback.finished`, `playback.stopped` тощо) не відкидаються мовчки: переповнений клієнт відключається, EventSource перепідключається і одразу отримує актуальний `playback.snapshot`. SSE stream також надсилає heartbeat comments.
 
 ## Прапорці CLI
 

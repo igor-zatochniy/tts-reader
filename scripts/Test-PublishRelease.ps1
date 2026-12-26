@@ -38,7 +38,7 @@ function gh {
             [IO.File]::WriteAllBytes((Join-Path $dir $name), $bytes)
         }
         'edit' {
-            if ($a -notcontains '--draft=false' -or $state.Assets.Count -ne 2) { throw 'Premature publication.' }
+            if ($a -notcontains '--draft=false' -or $state.Assets.Count -ne 4) { throw 'Premature publication.' }
             $state.Draft = $false
             $state.Published++
         }
@@ -74,6 +74,10 @@ try {
     [IO.File]::WriteAllBytes($exe, [byte[]]@(77, 90, 1, 2, 3))
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$exe.sha256", "$hash  tts-reader-windows-amd64.exe", [Text.Encoding]::ASCII)
+    $desktop = Join-Path $script:assets 'Folio.exe'
+    [IO.File]::WriteAllBytes($desktop, [byte[]]@(77, 90, 4, 5, 6))
+    $hash = (Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$desktop.sha256", "$hash  Folio.exe", [Text.Encoding]::ASCII)
 
     Reset-Release
     $script:state.FailUpload = 2

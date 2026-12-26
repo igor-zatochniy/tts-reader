@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/igor-zatochniy/tts-reader/internal/chunk"
+	"github.com/igor-zatochniy/tts-reader/internal/tts"
 )
 
 func TestSpeakWindowsCommandPassesTextThroughStdin(t *testing.T) {
@@ -22,7 +23,8 @@ func TestSpeakWindowsCommandPassesTextThroughStdin(t *testing.T) {
 	text := strings.Repeat("😀", chunk.MaxSize) + " Український текст"
 	voice := "Microsoft Irina Desktop"
 
-	cmd := newSpeakWindowsCommand(context.Background(), text, voice)
+	volume := 42
+	cmd := newSpeakWindowsCommand(context.Background(), text, tts.Config{Voice: voice, Rate: -2, Volume: &volume})
 	if cmd.Stdin == nil {
 		t.Fatal("очікував stdin для PowerShell command")
 	}
@@ -53,6 +55,9 @@ func TestSpeakWindowsCommandPassesTextThroughStdin(t *testing.T) {
 	}
 
 	script := cmd.Args[len(cmd.Args)-1]
+	if !strings.Contains(script, "$speak.Rate = -2; $speak.Volume = 42;") {
+		t.Fatal("швидкість та гучність не передані в SAPI")
+	}
 	if strings.Contains(script, "AUDIOBOOK_TTS_TEXT_B64") {
 		t.Fatalf("PowerShell script не має читати текст із environment variable")
 	}

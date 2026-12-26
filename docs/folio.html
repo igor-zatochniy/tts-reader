@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Folio reads your text files aloud with Windows voices. Free, offline listening, highlighted passages, bookmarks and six English classics.">
+<meta property="og:title" content="Folio | Your reading list, out loud">
+<meta property="og:description" content="Open a text file. Pick a Windows voice. Keep your place.">
+<meta property="og:image" content="folio.png">
+<title>Folio | An offline audiobook reader for Windows</title>
+<link rel="icon" href="../ui/assets/mark.svg">
+<style>
+@font-face{font-family:Manrope;src:url(../ui/assets/manrope-latin.woff2);font-weight:200 800}
+@font-face{font-family:Newsreader;src:url(../ui/assets/newsreader-latin.woff2);font-weight:200 800}
+*{box-sizing:border-box;letter-spacing:0}
+body{margin:0;font:550 17px/1.65 Manrope,"Segoe UI",sans-serif;background:#fbfaf8;color:#241e29}
+.wrap{margin:auto;width:min(88%,1120px)}
+header,.brand,nav,.actions,footer,.facts,.showcase{display:flex;align-items:center}
+header,footer{justify-content:space-between}
+header{height:86px}
+.brand{font-size:30px;font-weight:800;gap:12px}
+.brand img{width:40px}
+nav,.actions{gap:26px}
+a{color:inherit;text-decoration:none;font-weight:750;font-size:15px}
+a:hover{text-decoration:underline}
+button{cursor:pointer}
+.hero{color:white;background:linear-gradient(90deg,#1b0d28bf 0%,#1b0d2877 45%,#1b0d2800 83%),#200e29 url(../ui/assets/dusk.png) right 28% center/cover no-repeat}
+.lead{padding:72px 0 94px}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;line-height:1.04;margin:0;font-weight:540}
+h1{font-size:84px}
+em{color:#ffac87;font-style:normal}
+.lead p{font-size:20px;margin:18px 0 30px;max-width:540px;color:#fff9fa}
+.download{display:inline-flex;gap:12px;align-items:center;justify-content:center;height:56px;background:#ff865d;color:#1a0e1d;padding:0 23px;border-radius:8px;font-size:16px;font-weight:800}
+.download svg{height:20px;width:20px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.download:hover{background:#ff9c74;text-decoration:none}
+.actions>a:not(.download){border-bottom:1px solid #ffffff80}
+small{display:block;font-size:13px;color:#e5dce6;margin-top:14px}
+.facts{padding:38px 0;gap:28px;justify-content:space-around;border-bottom:1px solid #e5e2e6}
+.facts span{display:flex;align-items:center;gap:10px;font-weight:750;font-size:16px}
+.facts span:before{content:"✓";color:#bd451d}
+#inside{padding:72px 0 56px;text-align:center}
+h2{font-size:50px}
+#inside p{color:#645f6b;max-width:630px;margin:16px auto 34px}
+#inside img{display:block;width:100%;border:1px solid #eee9e5;box-shadow:0 18px 44px #29163914;border-radius:8px}
+.showcase{align-items:flex-start;padding-bottom:70px;gap:45px}
+.showcase div{flex:1}
+h3{font-size:29px;margin:0}
+.showcase p,details p{font-size:16px;color:#615966;font-weight:500;margin:12px 0}
+aside{background:#25162f;color:white;text-align:center;padding:68px 0}
+aside p{margin:15px auto 30px;color:#efe6f3}
+#requirements{max-width:820px;margin:78px auto}
+#requirements h2{margin-bottom:26px}
+details{padding:20px 0;border-bottom:1px solid #e4dfe2}
+summary{font-weight:750;cursor:pointer}
+details a{color:#b43416;text-decoration:underline}
+footer{padding:24px 0;border-top:1px solid #e4dfe2}
+footer a{font-size:14px}
+@media(max-width:960px){
+ h1{font-size:64px}.lead p{max-width:470px}.facts{flex-wrap:wrap;gap:14px}.showcase{gap:25px}.hero{background-position:68% center}
+}
+@media(max-width:700px){
+ body{font-size:16px}.brand{font-size:25px;gap:8px}.brand img{width:32px}
+ nav{gap:16px}nav a,footer a{font-size:13px}nav a:first-child{display:none}
+ header{height:70px}.hero{background-image:linear-gradient(90deg,#150d23ba,#150d2385),url(../ui/assets/dusk.png);background-position:80% center}.lead{padding:72px 0 58px}
+ h1{font-size:45px}.lead p{font-size:17px;margin-top:20px}.actions{align-items:start;flex-direction:column;gap:14px}
+ .download{height:52px;font-size:15px;padding:0 17px}.facts{display:grid;grid-template-columns:1fr 1fr;padding:26px 0;gap:14px 8px}
+ .facts span{font-size:13px;gap:6px}h2{font-size:36px}h3{font-size:25px}#inside{padding:48px 0 36px}
+ .showcase{display:block;padding-bottom:28px}.showcase div{margin-bottom:30px}
+ #requirements{margin:46px auto}footer{gap:14px;flex-wrap:wrap}
+}
+@media(max-width:380px){h1{font-size:41px}.lead{padding:38px 0}.facts span{font-size:12px}.brand{font-size:23px}}
+</style>
+</head>
+<body>
+<div class="hero">
+<header class="wrap">
+<a href="#" class="brand"><img alt="" src="../ui/assets/mark.svg">Folio</a>
+<nav><a href="#inside">The player</a><a href="#requirements">FAQ</a><a href="https://github.com/igor-zatochniy/tts-reader">GitHub</a></nav>
+</header>
+<section class="lead"><div class="wrap">
+<h1>Your reading list,<br><em>out loud.</em></h1>
+<p>Turn a text file into a listening break. Folio reads with voices already on your Windows PC and remembers where you left off.</p>
+<div class="actions"><a class="download" download href="../dist/Folio.exe"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Download for Windows</a><a href="#inside">See the player</a></div>
+<small>Free · Windows 10 and 11, 64-bit · No account</small>
+</div></section></div>
+<div class="wrap">
+<div class="facts"><span>Offline listening</span><span>Six English classics</span><span>Automatic progress</span><span>Open source</span></div>
+<section id="inside">
+<h2>One book. Two ways to read.</h2>
+<p>Press play while you cook. When a line catches your ear, switch to the text. The sentence you’re hearing is highlighted. <a href="cinema.png">See full screen</a> · <a href="reading.png">See reading mode</a></p>
+<a href="folio.png"><img src="folio.png" width="1360" height="880" style="height:auto" alt="Folio library with six books, chapter selection and audio controls"></a>
+</section>
+<section class="showcase">
+<div><h3>Start with a story.</h3><p>Open one of six included classics, drop in a UTF-8 text file, or paste the article you saved for later.</p></div>
+<div><h3>Set your pace.</h3><p>Choose a Windows voice and a comfortable speed. Set the sleep timer for one last chapter before bed.</p></div>
+<div><h3>Come back tomorrow.</h3><p>Folio saves each completed passage. Pause mid-sentence and continue in place. Reopen the book tomorrow at the last unfinished passage.</p></div>
+</section>
+</div>
+<aside><div class="wrap"><h2>What will you listen to first?</h2><p>Open Folio.exe and try the first chapter of The Call of the Wild.</p>
+<a class="download" href="../dist/Folio.exe" download>Get Folio for Windows</a></div></aside>
+<section class="wrap" id="requirements"><h2>Before you download</h2>
+<details open><summary>What do I need?</summary><p>Windows 10 or 11 on a 64-bit Intel or AMD PC, Microsoft Edge WebView2 Runtime, Windows PowerShell with System.Speech and Add-Type enabled, and a local voice for the language of your text. You don’t need to install Go.</p></details>
+<details><summary>Where do my texts go?</summary><p>The reader stores an imported copy and your reading position under %LOCALAPPDATA%\tts-reader. Books are read on your PC, not uploaded to a cloud speech provider. Remove an imported copy in Settings. This does not erase the original or your saved position.</p></details>
+<details><summary>Can I import EPUB, PDF or audio files?</summary><p>Folio reads plain UTF-8 text and Markdown as written, up to 16 MB per import. For a PDF or EPUB, paste a passage you have permission to use. This is a live reader, not an audio file converter.</p></details>
+<details><summary>How accurate is the listening time?</summary><p>The clock and 15-second skips are estimates. Speech speed varies by voice. Your saved position is tied to the actual text, not the clock.</p></details>
+<details><summary>How can I verify the download?</summary><p>Compare the <a href="../dist/Folio.exe.sha256" download>SHA-256 checksum</a> with the output of <code>Get-FileHash .\Folio.exe</code> in PowerShell. This local build is not code-signed.</p></details>
+</section>
+<footer class="wrap"><a href="#" class="brand"><img alt="" src="../ui/assets/mark.svg">Folio</a><a href="https://github.com/igor-zatochniy/tts-reader">Audiobook TTS Reader on GitHub</a></footer>
+</body></html>

@@ -23,21 +23,21 @@ function Assert-ReleaseCommit {
     }
 }
 
-$exeName = 'tts-reader-windows-amd64.exe'
-$checksumName = "$exeName.sha256"
-$assetNames = @($exeName, $checksumName)
+$assetNames = @()
 $assetDirectoryPath = (Resolve-Path -LiteralPath $AssetDirectory).Path
-$localHash = (Get-FileHash -LiteralPath (Join-Path $assetDirectoryPath $exeName) -Algorithm SHA256).Hash.ToLowerInvariant()
-$checksumPath = Join-Path $assetDirectoryPath $checksumName
-$checksumText = [IO.File]::ReadAllText($checksumPath).Trim()
-if ($checksumText -cne "$localHash  $exeName") {
-    throw 'Local checksum does not match the executable.'
+foreach ($exeName in 'Folio.exe', 'tts-reader-windows-amd64.exe') {
+    $assetNames += @($exeName, "$exeName.sha256")
+    $localHash = (Get-FileHash -LiteralPath (Join-Path $assetDirectoryPath $exeName) -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumText = [IO.File]::ReadAllText((Join-Path $assetDirectoryPath "$exeName.sha256")).Trim()
+    if ($checksumText -cne "$localHash  $exeName") {
+        throw "Local checksum does not match $exeName."
+    }
 }
 
 Assert-ReleaseCommit
 $releaseJSON = & gh release view $Tag --repo $Repository --json isDraft
 if ($LASTEXITCODE -ne 0) {
-    $notes = "Windows amd64 build for Audiobook TTS Reader.`n`nVerified commit: $Commit"
+    $notes = "## Folio | Turn your reading list into listening time.`n`nDownload **Folio.exe** for Windows 10/11 x64. Open a text file, paste a passage, or start with six included English classics. Listen with Windows voices, follow the highlighted text and come back to your saved place. No account or cloud speech service required.`n`nRequires WebView2 Runtime and Windows PowerShell with System.Speech. The separate **tts-reader-windows-amd64.exe** is for CLI and API use. Each executable has its own SHA-256 file.`n`nVerified commit: $Commit"
     Invoke-Gh -Arguments @('release', 'create', $Tag, '--repo', $Repository, '--verify-tag', '--draft', '--title', $Tag, '--notes', $notes) | Out-Null
     $releaseJSON = Invoke-Gh -Arguments @('release', 'view', $Tag, '--repo', $Repository, '--json', 'isDraft')
 }
@@ -68,7 +68,7 @@ try {
     if ($release.isDraft) {
         Invoke-Gh -Arguments @('release', 'edit', $Tag, '--repo', $Repository, '--draft=false') | Out-Null
     }
-    Write-Host "Release $Tag verified at $Commit (SHA256 $localHash)."
+    Write-Host "Release $Tag verified at $Commit ($($assetNames.Count) assets)."
 } finally {
     # Видаляємо лише унікальний тимчасовий каталог, створений цим запуском.
     $resolved = (Resolve-Path -LiteralPath $downloadDirectory).Path

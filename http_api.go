@@ -29,6 +29,8 @@ type LocalAPI struct {
 	engines      tts.EngineFactory
 	token        string
 	shuttingDown atomic.Bool
+	shelf        *library
+	fullscreen   func(bool)
 }
 
 func isAllowedOrigin(r *http.Request) bool {
@@ -82,7 +84,7 @@ func requireJSONContentType(r *http.Request) error {
 }
 
 func NewLocalAPI(store *book.BookStore, playback *playback.PlaybackManager, engines tts.EngineFactory, token string) *LocalAPI {
-	return &LocalAPI{store: store, playback: playback, engines: engines, token: token}
+	return &LocalAPI{store: store, playback: playback, engines: engines, token: token, shelf: newLibrary()}
 }
 
 // BeginShutdown закриває API для нових запитів, які змінюють стан.
@@ -93,7 +95,9 @@ func (api *LocalAPI) BeginShutdown() {
 
 func (api *LocalAPI) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", api.handleIndex)
+	mux.HandleFunc("GET /{$}", api.handleIndex)
+	mux.Handle("GET /assets/", http.FileServerFS(dashboardFiles))
+	mux.Handle("/library/", http.HandlerFunc(api.libraryRequest))
 	mux.HandleFunc("GET /api/openapi.yaml", api.handleOpenAPI)
 	mux.HandleFunc("GET /api/v1/voices", api.handleVoices)
 	mux.HandleFunc("POST /api/v1/books", api.handleAddBook)
@@ -137,6 +141,9 @@ func (api *LocalAPI) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'")
 	_, _ = io.WriteString(w, localDashboardHTML)
 }
 
@@ -188,6 +195,8 @@ func (api *LocalAPI) handleStartPlayback(w http.ResponseWriter, r *http.Request)
 	req := playback.StartRequest{
 		BookID:    request.BookID,
 		Voice:     request.Voice,
+		Rate:      request.Rate,
+		Volume:    request.Volume,
 		ChunkSize: request.ChunkSize,
 	}
 	if _, err := playback.ValidateStartRequest(req); err != nil {
@@ -390,6 +399,7 @@ func publicPlaybackSnapshot(snapshot playback.PlaybackSnapshot) apidto.PlaybackS
 		BookID:          snapshot.BookID,
 		ProgressPercent: snapshot.ProgressPercent,
 		CurrentByte:     snapshot.CurrentByte,
+		SpokenByte:      snapshot.SpokenByte,
 		Voice:           snapshot.Voice,
 		ChunkSize:       snapshot.ChunkSize,
 		ErrorCode:       apidto.PlaybackStateErrorCode(snapshot.ErrorCode),
@@ -466,6 +476,8 @@ func publicErrorMessageForError(err error) string {
 		return "position inside UTF-8 rune"
 	case errors.Is(err, chunk.ErrInvalidSize):
 		return "invalid chunk_size"
+	case errors.Is(err, playback.ErrVoiceSettings):
+		return "rate must be between -10 and 10 and volume between 0 and 100"
 	case errors.Is(err, ErrUnsupportedMedia):
 		return "unsupported media type"
 	case errors.Is(err, ErrInvalidJSON):
@@ -508,6 +520,7 @@ func statusForError(err error) int {
 		errors.Is(err, progress.ErrPositionOutside),
 		errors.Is(err, progress.ErrPositionInside),
 		errors.Is(err, chunk.ErrInvalidSize),
+		errors.Is(err, playback.ErrVoiceSettings),
 		errors.Is(err, ErrInvalidJSON):
 		return http.StatusBadRequest
 	default:
@@ -555,6 +568,8 @@ func codeForError(err error) string {
 		return "position_inside_utf8_rune"
 	case errors.Is(err, chunk.ErrInvalidSize):
 		return "invalid_chunk_size"
+	case errors.Is(err, playback.ErrVoiceSettings):
+		return "invalid_voice_settings"
 	case errors.Is(err, ErrUnsupportedMedia):
 		return "unsupported_media_type"
 	case errors.Is(err, ErrInvalidJSON):

@@ -36,12 +36,14 @@ var (
 	ErrShuttingDown        = errors.New("playback manager shutting down")
 	ErrBookIDRequired      = errors.New("book_id required")
 	ErrCurrentByteRequired = errors.New("current_byte required")
+	ErrVoiceSettings       = errors.New("invalid speech rate or volume")
 )
 
 type PlaybackSnapshot struct {
 	State           string  `json:"state"`
 	BookID          string  `json:"book_id,omitempty"`
 	ProgressPercent float64 `json:"progress_percent"`
+	SpokenByte      int64   `json:"spoken_byte,omitempty"`
 	CurrentByte     int64   `json:"current_byte"`
 	Voice           string  `json:"voice,omitempty"`
 	ChunkSize       int     `json:"chunk_size,omitempty"`
@@ -49,6 +51,8 @@ type PlaybackSnapshot struct {
 }
 
 type StartRequest struct {
+	Rate      int    `json:"rate,omitempty"`
+	Volume    *int   `json:"volume,omitempty"`
 	BookID    string `json:"book_id"`
 	Voice     string `json:"voice,omitempty"`
 	ChunkSize *int   `json:"chunk_size,omitempty"`
@@ -83,7 +87,7 @@ func NewEventBroker() *EventBroker {
 	return &EventBroker{
 		broker: events.NewBroker(events.Options[PlaybackEvent]{
 			IsLossy: func(event PlaybackEvent) bool {
-				return event.Type == "chunk.started" || event.Type == "progress.updated"
+				return event.Type == "speech.progress" || event.Type == "chunk.started" || event.Type == "progress.updated"
 			},
 			Sequence: func(event PlaybackEvent) uint64 {
 				return event.Seq
@@ -171,6 +175,7 @@ type PlaybackManager struct {
 	state             string
 	book              bookpkg.Book
 	currentByte       int64
+	spokenByte        int64
 	currentChunkStart int64
 	durablePosition   int64
 	voice             string
@@ -182,6 +187,9 @@ type PlaybackManager struct {
 }
 
 func ValidateStartRequest(req StartRequest) (int, error) {
+	if req.Rate < -10 || req.Rate > 10 || req.Volume != nil && (*req.Volume < 0 || *req.Volume > 100) {
+		return 0, ErrVoiceSettings
+	}
 	if strings.TrimSpace(req.BookID) == "" {
 		return 0, ErrBookIDRequired
 	}
@@ -307,6 +315,8 @@ func (m *PlaybackManager) StartContext(opCtx context.Context, book bookpkg.Book,
 		BookFile:   book.Path,
 		SaveFile:   book.SaveFile,
 		Voice:      req.Voice,
+		Rate:       req.Rate,
+		Volume:     req.Volume,
 		ChunkSize:  chunkSize,
 		TTSTimeout: m.ttsTimeout,
 	})
@@ -360,46 +370,64 @@ func (m *PlaybackManager) StartContext(opCtx context.Context, book bookpkg.Book,
 }
 
 func (m *PlaybackManager) Pause() (PlaybackSnapshot, error) {
-	m.controlMu.Lock()
-	defer m.controlMu.Unlock()
-
-	if m.shuttingDown.Load() {
-		return m.Snapshot(), ErrShuttingDown
-	}
-
-	m.mu.Lock()
-	if m.state != Playing {
-		snapshot := m.snapshotLocked()
-		m.mu.Unlock()
-		return snapshot, ErrNotPlaying
-	}
-	m.state = Paused
-	snapshot := m.publishLocked("playback.paused")
-	m.mu.Unlock()
-
-	return snapshot, nil
+	return m.changePause(Playing, Paused, "playback.paused", ErrNotPlaying)
 }
 
 func (m *PlaybackManager) Resume() (PlaybackSnapshot, error) {
+	return m.changePause(Paused, Playing, "playback.resumed", ErrNotPaused)
+}
+
+func (m *PlaybackManager) changePause(from, to, event string, invalid error) (PlaybackSnapshot, error) {
 	m.controlMu.Lock()
 	defer m.controlMu.Unlock()
-
-	if m.shuttingDown.Load() {
-		return m.Snapshot(), ErrShuttingDown
-	}
-
 	m.mu.Lock()
-	if m.state != Paused {
-		snapshot := m.snapshotLocked()
-		m.mu.Unlock()
-		return snapshot, ErrNotPaused
+	defer m.mu.Unlock()
+	if m.shuttingDown.Load() {
+		return m.snapshotLocked(), ErrShuttingDown
 	}
-	m.state = Playing
-	m.cond.Broadcast()
-	snapshot := m.publishLocked("playback.resumed")
-	m.mu.Unlock()
+	session := m.active
+	if m.state != from || session == nil {
+		return m.snapshotLocked(), invalid
+	}
+	if live, ok := session.engine.(tts.LiveEngine); ok {
+		// Не тримаємо mu, поки Windows підтверджує команду.
+		m.mu.Unlock()
+		err := live.SetPaused(session.ctx, to == Paused)
+		m.mu.Lock()
+		if m.active != session || m.state != from {
+			return m.snapshotLocked(), invalid
+		}
+		if err != nil {
+			return m.snapshotLocked(), err
+		}
+	}
+	m.state = to
+	if to == Playing {
+		m.cond.Broadcast()
+	}
+	return m.publishLocked(event), nil
+}
 
-	return snapshot, nil
+func (m *PlaybackManager) SetVolume(ctx context.Context, volume int) error {
+	if volume < 0 || volume > 100 {
+		return ErrVoiceSettings
+	}
+	if err := m.controlMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer m.controlMu.Unlock()
+	m.mu.Lock()
+	session := m.active
+	available := session != nil && (m.state == Playing || m.state == Paused)
+	m.mu.Unlock()
+	if !available || m.shuttingDown.Load() {
+		return ErrNotPlaying
+	}
+	live, ok := session.engine.(tts.LiveEngine)
+	if !ok {
+		return ErrVoiceSettings
+	}
+	return live.SetVolume(ctx, volume)
 }
 
 func (m *PlaybackManager) Stop(ctx context.Context) (PlaybackSnapshot, error) {
@@ -551,6 +579,7 @@ func (m *PlaybackManager) SetPositionContext(opCtx context.Context, book bookpkg
 	m.mu.Lock()
 	m.book = book
 	m.currentByte = pos
+	m.spokenByte = 0
 	m.currentChunkStart = pos
 	m.durablePosition = pos
 	m.state = Stopped
@@ -585,6 +614,10 @@ func (m *PlaybackManager) play(session *playbackSession, book bookpkg.Book, star
 	defer close(session.done)
 	defer session.progressLease.Close()
 	result := m.runPlayback(session, book, startPos, chunkSize)
+	if live, ok := session.engine.(tts.LiveEngine); ok {
+		live.Close()
+	}
+	session.cancel()
 	m.finalizeSession(session, book, result)
 }
 
@@ -647,7 +680,22 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 		if !m.admitChunk(session, chunk.StartByte) {
 			return sessionResult{state: Stopped}
 		}
-		if err := session.engine.Speak(session.ctx, chunk.Text); err != nil {
+		if live, ok := session.engine.(tts.LiveEngine); ok {
+			err = live.SpeakTracked(session.ctx, chunk.Text, func(offset int) {
+				if offset < 0 || offset >= len(chunk.Text) {
+					return
+				}
+				m.mu.Lock()
+				if m.active == session && m.state == Playing && m.currentChunkStart == chunk.StartByte {
+					m.spokenByte = chunk.StartByte + int64(offset)
+					m.publishLocked("speech.progress")
+				}
+				m.mu.Unlock()
+			})
+		} else {
+			err = session.engine.Speak(session.ctx, chunk.Text)
+		}
+		if err != nil {
 			if session.ctx.Err() != nil {
 				return sessionResult{state: Stopped}
 			}
@@ -708,6 +756,7 @@ func (m *PlaybackManager) admitChunk(session *playbackSession, pos int64) bool {
 	}
 	m.currentChunkStart = pos
 	m.currentByte = pos
+	m.spokenByte = 0
 	m.publishLocked("chunk.started")
 	return true
 }
@@ -729,6 +778,7 @@ func (m *PlaybackManager) updateProgress(sessionID uint64, eventType string, pos
 		return
 	}
 	m.currentByte = pos
+	m.spokenByte = 0
 	m.publishLocked(eventType)
 	m.mu.Unlock()
 }
@@ -797,6 +847,7 @@ func (m *PlaybackManager) finalizeSession(session *playbackSession, book bookpkg
 
 	m.lastErr = finalErr
 	m.active = nil
+	m.spokenByte = 0
 	session.finalErr = finalErr
 	m.publishLocked(eventType)
 	m.mu.Unlock()
@@ -833,6 +884,7 @@ func (m *PlaybackManager) snapshotLocked() PlaybackSnapshot {
 		BookID:          m.book.ID,
 		ProgressPercent: progress.Percent(m.currentByte, total),
 		CurrentByte:     m.currentByte,
+		SpokenByte:      m.spokenByte,
 		Voice:           m.voice,
 		ChunkSize:       m.chunkSize,
 		ErrorCode:       playbackErrorCode(m.lastErr),

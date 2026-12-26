@@ -110,6 +110,13 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Desktop build and verification
+        shell: pwsh
+        run: ./scripts/Build-Windows.ps1
+
+      - name: Verify desktop dependencies
+        run: govulncheck -tags desktop ./...
+
   fuzz:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -147,22 +154,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Build Windows executable
+      - name: Build Windows executables and checksums
         shell: pwsh
         env:
           GOOS: windows
           GOARCH: amd64
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -trimpath -ldflags "-s -w" -o dist/tts-reader-windows-amd64.exe .
-
-      - name: Create SHA256 checksum
-        shell: pwsh
-        run: |
-          $exe = "dist/tts-reader-windows-amd64.exe"
-          $checksum = "dist/tts-reader-windows-amd64.exe.sha256"
-          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
-          "$hash  tts-reader-windows-amd64.exe" | Set-Content -Path $checksum -Encoding ascii -NoNewline
+        run: ./scripts/Build-Windows.ps1
 
       - name: Publish GitHub Release
         shell: pwsh

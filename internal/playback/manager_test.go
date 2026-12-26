@@ -1415,3 +1415,60 @@ func assertSavedPosition(t *testing.T, path string, want int64) {
 func intPtr(v int) *int {
 	return &v
 }
+
+type trackedTestVoice struct {
+	testEngine
+	started chan struct{}
+	paused  bool
+	volume  int
+}
+
+func (v *trackedTestVoice) SpeakTracked(ctx context.Context, text string, word func(int)) error {
+	word(len("Текст "))
+	close(v.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (v *trackedTestVoice) SetPaused(_ context.Context, value bool) error {
+	v.paused = value
+	return nil
+}
+func (v *trackedTestVoice) SetVolume(_ context.Context, value int) error {
+	v.volume = value
+	return nil
+}
+func (v *trackedTestVoice) Close() {}
+
+func TestTransientWordNeverReplacesSavedPosition(t *testing.T) {
+	voice := &trackedTestVoice{started: make(chan struct{})}
+	manager := NewManager(func(tts.Config) tts.Engine { return voice }, time.Second, NewEventBroker())
+	b := mustBook(t, writeTempBook(t, "Текст для перевірки."))
+	if _, err := manager.Start(b, StartRequest{BookID: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer manager.Stop(ctx)
+	select {
+	case <-voice.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	snap, err := manager.Pause()
+	if err != nil || !voice.paused || snap.SpokenByte != int64(len("Текст ")) || snap.CurrentByte != 0 {
+		t.Fatalf("pause: %+v %v", snap, err)
+	}
+	if err = manager.SetVolume(ctx, 37); err != nil || voice.volume != 37 {
+		t.Fatalf("volume: %v", err)
+	}
+	if _, err = manager.Resume(); err != nil || voice.paused {
+		t.Fatalf("resume: %v", err)
+	}
+	snap, err = manager.Stop(ctx)
+	if err != nil || snap.CurrentByte != 0 || snap.SpokenByte != 0 {
+		t.Fatalf("stop: %+v %v", snap, err)
+	}
+	if got, err := manager.progress.Load(b, b.Size); err != nil || got != 0 {
+		t.Fatalf("durable: %d %v", got, err)
+	}
+}

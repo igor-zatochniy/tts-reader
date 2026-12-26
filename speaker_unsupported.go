@@ -9,6 +9,10 @@ import (
 	"github.com/igor-zatochniy/tts-reader/internal/tts"
 )
 
+func newPlaybackEngines(factory tts.SpeakerFactory, voices tts.VoiceProvider) tts.EngineFactory {
+	return tts.NewFunctionEngineFactory(factory, voices)
+}
+
 func newSpeaker(cfg tts.Config) tts.SpeakFunc {
 	return func(ctx context.Context, text string) error {
 		return fmt.Errorf("Windows SAPI TTS is supported only on Windows Desktop")

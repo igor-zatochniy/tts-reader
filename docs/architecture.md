@@ -52,7 +52,7 @@ Root package лишається application layer:
 - Handlers викликають `PlaybackManager`.
 - `PlaybackManager` керує станом відтворення, вибирає стартову позицію, запускає `StreamingChunkReader` і передає кожен chunk у TTS engine.
 - `PlaybackManager` зберігає доменну помилку та `error_code`, а HTTP layer перетворює їх у публічний текст відповіді.
-- На Windows TTS engine викликає PowerShell з `System.Speech`, а текст передається через `stdin`.
+- На Windows TTS engine викликає PowerShell з `System.Speech`, а текст передається через `stdin`. Folio та `serve` використовують один процес на сесію. Команди та дані розділені: `speech/worker.ps1` отримує текст і назву голосу в Base64, а не як виконуваний код. `read` використовує окремий процес на фрагмент.
 
 ## Хто володіє goroutine
 
@@ -77,7 +77,8 @@ Root package лишається application layer:
 
 ### Pause
 
-- `Pause` змінює стан на `paused`.
+- У Folio та `serve` контролер чекає підтвердження паузи від Windows SAPI без блокування mutex стану. Після підтвердження `Pause` змінює стан на `paused`; час паузи не витрачає таймаут фрагмента.
+- `speech.progress` передає тимчасову UTF-8 позицію слова в `spoken_byte`. Значення `current_byte` зберігає семантику підтвердженої позиції фрагмента. Події слів не змінюють прогрес на диску.
 - Playback goroutine перевіряє стан через `waitUntilPlayable(...)` і чекає на `sync.Cond`.
 - Перед кожним викликом TTS уже прочитаний chunk проходить через `admitChunk(...)` під mutex менеджера. Якщо `Pause` переміг у цій точці, chunk не втрачається, а чекає на `Resume` і лише тоді передається engine.
 - Відтворення не створює нову сесію, а лише тимчасово зупиняється.

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Folio | Audiobook TTS Reader</title>
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/folio.css">
+<script defer src="/assets/player.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <button class="logo" id="home" aria-label="Folio home"><img src="/assets/mark.svg" alt="">Folio</button>
+  <nav aria-label="Books">
+    <button data-page="all" aria-current="page"><i data-i="library-big"></i>Library</button>
+    <button data-page="favorites"><i data-i="heart"></i>Favorites</button>
+    <button data-page="marks"><i data-i="bookmark"></i>Bookmarks</button>
+  </nav>
+  <div class="actions">
+    <label class="search"><i data-i="search"></i><input type="search" id="search" placeholder="Search library" aria-label="Search library"></label>
+    <button id="upload" class="primary"><i data-i="plus"></i>Add book</button>
+    <button id="prefs" title="Settings"><i data-i="settings"></i></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section id="spotlight" aria-label="Selected book">
+    <div class="landscape" id="scene" aria-hidden="true"></div>
+    <div class="heroCover cover" id="big"></div>
+    <div class="feature">
+      <div class="caption"><i data-i="audio-lines"></i><span id="mode" role="status">Opening library</span></div>
+      <h1 id="name"></h1>
+      <p id="byline"><span id="author"></span><span id="detail"></span></p>
+      <div class="commands">
+        <button id="play" class="peach" disabled><i data-i="play"></i><span>Play book</span></button>
+        <button id="read" class="glass" disabled><i data-i="book-open"></i>Read along</button>
+        <button id="fav" class="circ" title="Add to favorites" disabled><i data-i="heart"></i></button>
+      </div>
+    </div>
+  </section>
+  <section id="shelf">
+    <div class="heading"><h2 id="heading">My library</h2><span id="count"></span>
+      <div id="filters" class="segment" role="group" aria-label="Reading status">
+        <button data-filter="all" aria-pressed="true">All</button>
+        <button data-filter="progress" aria-pressed="false">In progress</button>
+        <button data-filter="finished" aria-pressed="false">Finished</button>
+      </div>
+      <div class="arrange">
+        <label id="sortArea"><i data-i="arrow-up-down"></i><select id="sort" aria-label="Sort library">
+          <option value="recent">Recently added</option><option value="last">Last played</option><option value="title">Title</option><option value="author">Author</option>
+        </select><i data-i="chevron-down"></i></label>
+        <div class="segment">
+          <button id="grid" title="Grid view" aria-pressed="true"><i data-i="layout-grid"></i></button>
+          <button id="list" title="List view" aria-pressed="false"><i data-i="list"></i></button>
+        </div>
+      </div>
+    </div>
+    <div id="books"></div>
+  </section>
+  <section id="reader" hidden>
+    <div class="heading"><button id="back" title="Back to library"><i data-i="arrow-left"></i></button><h2 id="readerTitle"></h2>
+    <button id="typeStyle" title="Reading appearance"><i data-i="type"></i></button>
+    <button id="smaller" title="Smaller type"><i data-i="minus"></i></button><button id="larger" title="Larger type"><i data-i="plus"></i></button></div>
+    <div id="scrollText" tabindex="0" role="region" aria-label="Book text"><article id="passage"></article></div>
+    <div class="pages"><button id="prevPage"><i data-i="chevron-left"></i>Previous</button><button id="follow"><i data-i="audio-lines"></i>Follow voice</button><button id="nextPage">Next<i data-i="chevron-right"></i></button></div>
+  </section>
+  <section id="cinema" hidden aria-label="Now playing">
+    <div class="landscape" id="panorama" aria-hidden="true"></div>
+    <div class="cinemaBar">
+      <button id="exitCinema" title="Back to library"><i data-i="arrow-left"></i>Library</button>
+      <button id="cinemaRead" title="Read along"><i data-i="book-open"></i>Read along</button>
+    </div>
+    <div class="poster">
+      <div class="cover" id="jacket"></div>
+      <h2 id="filmTitle"></h2><p id="filmAuthor"></p>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap dock">
+  <div class="current">
+    <button id="jump" title="Show current book"><span class="cover" id="small"></span></button>
+    <button id="chapters" title="Chapters"><b id="mini"></b><span id="chapter"></span></button>
+    <button id="mark" title="Save bookmark"><i data-i="bookmark"></i></button>
+  </div>
+  <div class="transport">
+    <div class="buttons">
+      <button id="previous" title="Previous chapter"><i data-i="skip-back"></i></button>
+      <button id="rewind" class="skip" title="Back about 15 seconds"><i data-i="rotate-ccw"></i><span>15</span></button>
+      <button id="toggle" class="primary" title="Play" disabled><i data-i="play"></i></button>
+      <button id="forward" class="skip" title="Forward about 15 seconds"><i data-i="rotate-cw"></i><span>15</span></button>
+      <button id="next" title="Next chapter"><i data-i="skip-forward"></i></button>
+    </div>
+    <div class="timeline" title="Estimated listening time"><span id="elapsed">0:00</span><input type="range" id="seek" min="0" max="10000" value="0" aria-label="Reading position"><span id="duration">0:00</span></div>
+  </div>
+  <div class="tools">
+    <button id="voiceButton" title="Voice and speed"><i data-i="mic"></i><span id="rateLabel">Normal</span></button>
+    <button id="sleep" title="Sleep timer"><i data-i="moon"></i><small id="timer"></small></button>
+    <button id="mute" title="Mute"><i data-i="volume-2"></i></button>
+    <input type="range" id="volume" min="0" max="100" value="100" aria-label="Voice volume">
+    <button id="stop" title="Stop reading" disabled><i data-i="square"></i></button>
+    <button id="expand" title="Full-screen player"><i data-i="expand"></i></button>
+  </div>
+</div></footer>
+<dialog id="panel" aria-labelledby="panelTitle">
+ <div class="heading"><h2 id="panelTitle"></h2><button id="close" title="Close"><i data-i="x"></i></button></div>
+ <form id="add" hidden>
+  <div class="segment"><button type="button" id="fileTab" aria-pressed="true"><i data-i="file-text"></i>Open file</button><button type="button" id="textTab" aria-pressed="false"><i data-i="type"></i>Paste text</button></div>
+  <label id="drop"><i data-i="cloud-upload"></i><b id="fileName">Choose or drop a text file</b><span>UTF-8 · TXT, MD · 16 MB max</span><input id="file" type="file" accept=".txt,.md,text/plain"></label>
+  <textarea id="text" placeholder="Paste your text here" aria-label="Text to read" rows="7" hidden></textarea>
+  <label>Book title<input id="title" required maxlength="120" placeholder="Untitled"></label>
+  <p class="subtle">A private copy stays on this PC. Your original is unchanged.</p>
+  <button class="primary" id="saveBook"><i data-i="plus"></i>Add to library</button>
+ </form>
+ <div id="options" hidden>
+   <label>Windows voice<select id="voice"><option value="">System default</option></select></label>
+   <label>Speaking rate<select id="rate"><option value="-4">Much slower</option><option value="-2">Slower</option><option value="0">Normal</option><option value="2">Faster</option><option value="4">Much faster</option></select></label>
+   <label>Volume<input type="range" min="0" max="100" id="vol" aria-label="Speech volume"></label>
+   <label>Text per passage<select id="chunk"><option value="120">Short</option><option value="250">Medium</option><option value="400">Long</option></select></label>
+   <button class="primary" id="apply">Apply</button>
+ </div>
+ <div id="readingPrefs" hidden>
+   <div id="papers" role="group" aria-label="Reading theme">
+     <button data-paper="paper">Paper</button><button data-paper="ivory">Ivory</button>
+     <button data-paper="night">Night</button><button data-paper="midnight">Midnight</button>
+   </div>
+   <label>Typeface<select id="face"><option value="serif">Newsreader</option><option value="sans">Manrope</option><option value="classic">Georgia</option></select></label>
+   <label>Line spacing<select id="leading"><option value="1.45">Compact</option><option value="1.7">Comfortable</option><option value="2">Spacious</option></select></label>
+   <label>Text width<select id="measure"><option value="560">Narrow</option><option value="700">Standard</option><option value="850">Wide</option></select></label>
+ </div>
+ <div id="settings" hidden>
+   <label>Appearance<select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Match Windows</option></select></label>
+   <button id="speaking"><i data-i="mic"></i>Voice settings</button>
+   <button id="sleepSetting"><i data-i="moon"></i>Sleep timer</button>
+   <button id="remove" hidden><i data-i="trash-2"></i>Remove this book</button>
+   <button id="about"><i data-i="info"></i>About Folio</button>
+ </div>
+ <div id="info" hidden><b>Folio · Audiobook TTS Reader</b><p>Local Windows speech. Listening times are estimates. Pause keeps the current voice in place. After stopping, playback resumes from the last unfinished passage.</p><p>English editions: Jack London, Jane Austen, H. G. Wells, F. Scott Fitzgerald, Frances Hodgson Burnett and Herman Melville.</p><details><summary>Open source licenses</summary><pre id="licenses"></pre></details></div>
+ <div id="choices" hidden></div>
+ <div id="deleteCopy" hidden><p id="confirmation"></p><p class="subtle">Only the library copy will be deleted. Your original file and reading position will stay on this PC.</p><button id="confirm" class="primary">Remove copy</button></div>
+ <div id="error" role="alert"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<div id="dropScreen" hidden><i data-i="cloud-upload"></i>Drop to add a book</div>
+</body></html>

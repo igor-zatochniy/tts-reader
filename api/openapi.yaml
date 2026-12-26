@@ -152,7 +152,7 @@ paths:
     post:
       tags: [Playback]
       operationId: pausePlayback
-      summary: Pause playback between chunks
+      summary: Pause playback without discarding the current speech prompt
       security:
         - ApiTokenHeader: []
       responses:
@@ -386,6 +386,18 @@ components:
         voice:
           type: string
           example: "Microsoft Irina Desktop"
+        rate:
+          type: integer
+          description: Windows SAPI speech rate, zero is normal.
+          minimum: -10
+          maximum: 10
+          default: 0
+        volume:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 100
+          x-go-type-skip-optional-pointer: false
         chunk_size:
           type: integer
           minimum: 1
@@ -413,6 +425,11 @@ components:
       additionalProperties: false
       required: [state, progress_percent, current_byte]
       properties:
+        spoken_byte:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Transient spoken word offset in UTF-8 bytes. Defaults to current_byte.
         state:
           type: string
           enum: [stopped, stopping, playing, paused, finished, failed]
@@ -456,6 +473,7 @@ components:
             - playback.started
             - chunk.started
             - progress.updated
+            - speech.progress
             - playback.paused
             - playback.resumed
             - playback.stopping

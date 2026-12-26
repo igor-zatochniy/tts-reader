@@ -1,0 +1,347 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/igor-zatochniy/tts-reader/internal/book"
+	"github.com/igor-zatochniy/tts-reader/internal/progress"
+)
+
+//go:embed editions/*.txt
+var classics embed.FS
+
+const maxImport = 16 << 20
+
+type edition struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	Size     int64  `json:"size"`
+	Position int64  `json:"position"`
+	Added    int64  `json:"added"`
+}
+
+type library struct {
+	dir string
+	mu  sync.Mutex
+}
+
+func newLibrary() *library {
+	root, err := os.UserCacheDir()
+	if err != nil {
+		return &library{}
+	}
+	return &library{dir: filepath.Join(root, "tts-reader", "library")}
+}
+
+func digest(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func validKey(key string) bool {
+	if len(key) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(key)
+	return err == nil && strings.ToLower(key) == key
+}
+
+func (l *library) path(key string) string { return filepath.Join(l.dir, key+".txt") }
+
+// Назва книги ніколи не стає частиною шляху. Однаковий текст має одну копію і спільний прогрес.
+func (l *library) importText(title string, data []byte) (edition, error) {
+	key := digest(data)
+	item := edition{Key: key, Title: title, Size: int64(len(data))}
+	if err := l.materialize(item, data); err != nil {
+		return edition{}, err
+	}
+	if _, ok := builtins[key]; !ok {
+		if err := progress.WriteFileReplace(filepath.Join(l.dir, key+".title"), []byte(title), 0600); err != nil {
+			return edition{}, err
+		}
+	} else {
+		item = builtins[key]
+	}
+	return item, nil
+}
+
+func (l *library) materialize(item edition, data []byte) error {
+	path := l.path(item.Key)
+	if _, err := os.Lstat(path); err == nil {
+		_, err = l.content(item.Key)
+		return err
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return progress.WriteFileReplace(path, data, 0600)
+}
+
+func (l *library) content(key string) ([]byte, error) {
+	if !validKey(key) {
+		return nil, book.ErrNotFound
+	}
+	path := l.path(key)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImport {
+		return nil, book.ErrNotReadable
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || digest(data) != key {
+		return nil, book.ErrModified
+	}
+	return data, nil
+}
+
+var originals = []struct{ file, title, author string }{
+	{"215", "The Call of the Wild", "Jack London"},
+	{"1342", "Pride and Prejudice", "Jane Austen"},
+	{"35", "The Time Machine", "H. G. Wells"},
+	{"64317", "The Great Gatsby", "F. Scott Fitzgerald"},
+	{"17396", "The Secret Garden", "Frances Hodgson Burnett"},
+	{"2701", "Moby Dick", "Herman Melville"},
+}
+
+var builtins, order = func() (map[string]edition, []string) {
+	items := make(map[string]edition)
+	var keys []string
+	for _, b := range originals {
+		data, err := classics.ReadFile("editions/" + b.file + ".txt")
+		if err != nil {
+			panic(err)
+		}
+		key := digest(data)
+		items[key] = edition{Key: key, Title: b.title, Author: b.author, Size: int64(len(data))}
+		keys = append(keys, key)
+	}
+	return items, keys
+}()
+
+func (l *library) list() ([]edition, error) {
+	var items []edition
+	for _, key := range order {
+		items = append(items, builtins[key])
+	}
+	entries, err := os.ReadDir(l.dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		key, ok := strings.CutSuffix(entry.Name(), ".title")
+		if !ok || !validKey(key) {
+			continue
+		}
+		if _, exists := builtins[key]; exists {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+			continue
+		}
+		title, err := os.ReadFile(filepath.Join(l.dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		text, err := os.Lstat(l.path(key))
+		if err != nil || !text.Mode().IsRegular() || text.Size() > maxImport {
+			continue
+		}
+		items = append(items, edition{Key: key, Title: string(title), Size: text.Size(), Added: info.ModTime().UnixMilli()})
+	}
+	imported := items[len(order):]
+	sort.SliceStable(imported, func(i, j int) bool { return imported[i].Added > imported[j].Added })
+	for i := range items {
+		it := &items[i]
+		// Каталог лише відображає позицію. Перед запуском менеджер повторно перевіряє її під lease.
+		data, err := progress.ReadFile(book.DefaultProgressPath(l.path(it.Key)))
+		var p progress.Progress
+		if err == nil && json.Unmarshal(data, &p) == nil && p.Version == progress.Version && p.PositionUnit == progress.Unit && p.BookFingerprint == it.Key && p.BookSize == it.Size && p.LastPosition > 0 && p.LastPosition < it.Size {
+			it.Position = p.LastPosition
+		}
+	}
+	return items, nil
+}
+
+// Внутрішні маршрути панелі не приймають шляхів і не читають довільні файли через BookStore.
+func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if api.token == "" || !api.authorized(r) {
+		writeError(w, 401, "api_token_required", "API token is required")
+		return
+	}
+	l := api.shelf
+	if l.dir == "" {
+		writeAPIError(w, book.ErrNotReadable)
+		return
+	}
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/library/books":
+		items, err := l.list()
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writeJSON(w, 200, items)
+	case r.Method == "POST" && r.URL.Path == "/library/import":
+		title := strings.TrimSpace(r.URL.Query().Get("title"))
+		if title == "" || len(title) > 512 || !utf8.ValidString(title) {
+			writeError(w, 400, "invalid_title", "Enter a shorter title.")
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxImport))
+		if err != nil {
+			writeError(w, 413, "too_large", "Choose a text file up to 16 MB.")
+			return
+		}
+		data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+		if len(bytes.TrimSpace(data)) == 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			writeAPIError(w, book.ErrNotUTF8)
+			return
+		}
+		l.mu.Lock()
+		item, err := l.importText(title, data)
+		l.mu.Unlock()
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writeJSON(w, 201, item)
+	case r.Method == "DELETE" && r.URL.Path == "/library/book":
+		key := r.URL.Query().Get("key")
+		if _, classic := builtins[key]; classic || !validKey(key) {
+			writeAPIError(w, book.ErrNotFound)
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		title := filepath.Join(l.dir, key+".title")
+		if info, err := os.Lstat(title); err != nil || !info.Mode().IsRegular() {
+			writeAPIError(w, book.ErrNotFound)
+			return
+		}
+		lease, err := progress.AcquireLease(book.DefaultProgressPath(l.path(key)))
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		defer lease.Close()
+		if _, err := l.content(key); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		if err := os.Remove(l.path(key)); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		if err := os.Remove(title); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == "POST" && r.URL.Path == "/library/open":
+		key := r.URL.Query().Get("key")
+		if !validKey(key) {
+			writeAPIError(w, book.ErrNotFound)
+			return
+		}
+		items, err := l.list()
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		for i, item := range items {
+			if item.Key != key {
+				continue
+			}
+			if i < len(order) {
+				data, _ := classics.ReadFile("editions/" + originals[i].file + ".txt")
+				if err := l.materialize(item, data); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			text, err := l.content(key)
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			b, err := api.store.AddContext(r.Context(), book.AddRequest{Path: l.path(key), Title: item.Title})
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if b.File.Fingerprint != key {
+				writeAPIError(w, book.ErrModified)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"id": b.ID, "text": string(text), "position": item.Position})
+			return
+		}
+		writeAPIError(w, book.ErrNotFound)
+	case r.Method == "PUT" && r.URL.Path == "/library/fullscreen":
+		var input struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := readJSON(w, r, &input); err != nil || input.Enabled == nil {
+			writeAPIError(w, ErrInvalidJSON)
+			return
+		}
+		if api.fullscreen != nil {
+			api.fullscreen(*input.Enabled)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == "PUT" && r.URL.Path == "/library/volume":
+		var input struct {
+			Volume *int `json:"volume"`
+		}
+		if err := readJSON(w, r, &input); err != nil || input.Volume == nil {
+			writeAPIError(w, ErrInvalidJSON)
+			return
+		}
+		if err := api.playback.SetVolume(r.Context(), *input.Volume); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/library/preferences" && (r.Method == "GET" || r.Method == "PUT"):
+		path := filepath.Join(l.dir, "preferences.json")
+		if r.Method == "GET" {
+			data, err := progress.ReadFile(path)
+			if errors.Is(err, os.ErrNotExist) {
+				writeJSON(w, 200, struct{}{})
+				return
+			}
+			if err != nil || !json.Valid(data) {
+				writeAPIError(w, progress.ErrFormat)
+				return
+			}
+			writeJSON(w, 200, json.RawMessage(data))
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, progress.MaxProgressFileSize))
+		if err != nil || !json.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+			writeAPIError(w, ErrInvalidJSON)
+			return
+		}
+		if err := progress.WriteFileReplace(path, data, 0600); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		w.WriteHeader(204)
+	default:
+		http.NotFound(w, r)
+	}
+}

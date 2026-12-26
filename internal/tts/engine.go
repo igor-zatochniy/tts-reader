@@ -11,6 +11,8 @@ type Config struct {
 	SaveFile    string
 	StartPhrase string
 	Voice       string
+	Rate        int
+	Volume      *int
 	ChunkSize   int
 	TTSTimeout  time.Duration
 }
@@ -28,6 +30,16 @@ type Engine interface {
 	Speak(ctx context.Context, text string) error
 	Voices(ctx context.Context) ([]Voice, error)
 	Stop(ctx context.Context) error
+}
+
+// LiveEngine зберігає голос між фрагментами. Зміщення слова у байтах UTF-8
+// призначене лише для підсвічування, а не для відновлення з диска.
+type LiveEngine interface {
+	Engine
+	SpeakTracked(context.Context, string, func(int)) error
+	SetPaused(context.Context, bool) error
+	SetVolume(context.Context, int) error
+	Close()
 }
 
 type functionEngine struct {

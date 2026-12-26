@@ -1,4 +1,9 @@
 *.go text eol=lf
+editions/*.txt text eol=lf
+ui/** text=auto eol=lf
+*.woff2 binary
+*.png binary
+*.ico binary
 go.mod text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf

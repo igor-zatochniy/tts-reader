@@ -77,7 +77,7 @@ func runServe(args []string, stdout, stderr io.Writer, makeSpeaker tts.SpeakerFa
 	}
 
 	events := playback.NewEventBroker()
-	engines := tts.NewFunctionEngineFactory(makeSpeaker, voices)
+	engines := newPlaybackEngines(makeSpeaker, voices)
 	token, err := generateAPIToken()
 	if err != nil {
 		fmt.Fprintf(stderr, "Помилка: не вдалося створити API token: %v\n", err)
