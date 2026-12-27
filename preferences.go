@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"github.com/igor-zatochniy/tts-reader/internal/progress"
 )
@@ -29,13 +31,67 @@ var (
 type savedPreferences struct {
 	data      []byte
 	tag       string
-	recovered string // "backup" або "empty", якщо основний файл не вдалося прочитати як JSON.
+	recovered string // "backup" або "empty", якщо основний файл пошкоджено.
 }
 
 func preferencesTag(data []byte) string { return `"` + digest(data) + `"` }
 
 func validPreferences(data []byte) bool {
-	return json.Valid(data) && bytes.HasPrefix(bytes.TrimSpace(data), []byte("{"))
+	var fields map[string]any
+	if !utf8.Valid(data) || json.Unmarshal(data, &fields) != nil || fields == nil {
+		return false
+	}
+	// Відсутні поля старих версій допустимі. Якщо колекція є, панель має
+	// прочитати її без втрат, перш ніж файл може стати резервною копією.
+	for key, value := range fields {
+		switch key {
+		case "marks", "favorites", "finished", "recent":
+			items, ok := value.([]any)
+			if !ok {
+				return false
+			}
+			for _, item := range items {
+				if key == "marks" {
+					if !validBookmark(item) {
+						return false
+					}
+				} else if _, ok := item.(string); !ok {
+					return false
+				}
+			}
+		case "profiles":
+			profiles, ok := value.(map[string]any)
+			if !ok {
+				return false
+			}
+			for _, profile := range profiles {
+				if _, ok := profile.(map[string]any); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func validBookmark(item any) bool {
+	mark, ok := item.(map[string]any)
+	if !ok {
+		return false
+	}
+	key, _ := mark["key"].(string)
+	offset, ok := mark["byte"].(float64)
+	if key == "" || !ok || offset < 0 || offset >= 1<<53 || math.Trunc(offset) != offset {
+		return false
+	}
+	for _, field := range []string{"name", "note", "label"} {
+		if value, exists := mark[field]; exists {
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Помилка читання повертається панелі як помилка: порожні налаштування замість неї

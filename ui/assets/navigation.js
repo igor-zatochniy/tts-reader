@@ -24,8 +24,8 @@ const ordinals="one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|t
   "(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last)|"+
   // Ukrainian and Russian ordinals, one or two words: перший, двадцять друга, двадцать первая.
   "(?:(?:двадцять|тридцять|сорок|п[’'ʼ]ятдесят|двадцать|тридцать|пятьдесят) )?(?:перш|друг|трет|четверт|п[’'ʼ]ят|шост|сьом|восьм|дев[’'ʼ]ят|десят|(?:оди|два|три|чотир|п[’'ʼ]ят|шіст|сім|вісім|дев[’'ʼ]ят)надцят|двадцят|тридцят|"+
-  "перв|втор|четвёрт|пят|шест|седьм|девят|(?:оди|две|три|четыр|пят|шест|сем|восем|девят)надцат|двадцат|тридцат)(?:ий|ій|а|я|ый|ой|ая|ья)|остання|останній|последняя";
-const headingLine=new RegExp("^[ \\t]*(?:(?:chapter|part|book|розділ|частина|глава|часть|книга)[ \\t]+(?:\\d+|[IVXLCDM]+|"+ordinals+")(?![\\p{L}\\p{N}’'ʼ]).*"+
+  "перв|втор|четвёрт|пят|шест|седьм|девят|(?:один|две|три|четыр|пят|шест|сем|восем|девят)надцат|двадцат|тридцат)(?:ий|ій|а|я|ый|ой|ая|ья)|остання|останній|последняя";
+const headingLine=new RegExp("^[ \\t\\uFEFF]*(?:(?:chapter|part|book|розділ|частина|глава|часть|книга)[ \\t]+(?:\\d+|[IVXLCDM]+|"+ordinals+")(?![\\p{L}\\p{N}’'ʼ]).*"+
   "|(?:prologue|epilogue|пролог|епілог|эпилог)[ \\t]*[.:]?[ \\t]*|#{1,3}[ \\t]+.+)$","gimu");
 const headingNumber=new RegExp("^(\\S+)[ \\t]+(\\d+|[IVXLCDM]+|"+ordinals+")(?![\\p{L}\\p{N}’'ʼ])(.*)$","iu");
 
@@ -53,7 +53,10 @@ function findHeadings(text){
   return found.filter((h,i)=>{
     const next=found[i+1];
     return !(next&&last.get(h.id)>i&&!text.slice(h.end,next.index).trim());
-  }).map(({index,title})=>({index,title}));
+  }).map(({index,title},i)=>({
+    index:i===0&&!text.slice(0,index).trim()?0:index,
+    title
+  }));
 }
 
 // Positions in the API are UTF-8 bytes. Keep a sparse time map, and only
@@ -137,6 +140,16 @@ class TextMap {
     const list=this.sentences(start,end).filter(s=>s.word<s.end);
     const i=Math.max(0,list.findLastIndex(s=>s.word<=at));
     return list[Math.max(0,Math.min(list.length-1,i+delta))]?.word??at;
+  }
+  // Split before the sentence crossing the page edge. Bound the adjustment
+  // so that even one long sentence or a run of spaces cannot stall paging.
+  pageBoundary(byte){
+    if(byte<=0)return 0;
+    if(byte>=this.bytes.length)return this.bytes.length;
+    const word=this.word(byte);
+    if(word-byte>1800)return this.boundary(byte);
+    const start=this.sentence(word);
+    return Math.abs(start-byte)<=1800?start:word;
   }
   paragraph(byte,delta){
     const b=this.bytes;

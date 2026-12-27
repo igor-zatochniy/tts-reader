@@ -12,6 +12,22 @@ test("bookmarks added in both windows survive",()=>{
   assert.deepEqual(mergeSettings(base,mine,theirs).marks.map(m=>m.byte),[3,4,2,1]);
 });
 
+test("a rename and a note on the same bookmark survive in either order",()=>{
+  const rename=change({marks:[mark(2,{name:"Ship",note:""}),mark(1)]});
+  const annotate=change({marks:[mark(2,{name:"",note:"Remember the boat"}),mark(1)]});
+  const expected=[mark(2,{name:"Ship",note:"Remember the boat"}),mark(1)];
+  assert.deepEqual(mergeSettings(base,rename,annotate).marks,expected);
+  assert.deepEqual(mergeSettings(base,annotate,rename).marks,expected);
+  assert.deepEqual(mergeSettings(change({marks:[]}),rename,annotate).marks,expected);
+});
+
+test("clearing a note keeps the other window's updated name",()=>{
+  const before=change({marks:[mark(2,{name:"A",note:"old"})]});
+  const mine=change({marks:[mark(2,{name:"A",note:""})]});
+  const theirs=change({marks:[mark(2,{name:"B",note:"old"})]});
+  assert.deepEqual(mergeSettings(before,mine,theirs).marks,[mark(2,{name:"B",note:""})]);
+});
+
 test("a change of view keeps everything another window saved",()=>{
   const theirs=change({marks:[mark(9,{note:"new"}),...base.marks],favorites:["c","a","b"],profiles:{...base.profiles,c:{title:"C"}}});
   const merged=mergeSettings(base,change({sort:"title"}),theirs);

@@ -13,6 +13,11 @@ import (
 	"github.com/igor-zatochniy/tts-reader/internal/progress"
 )
 
+const (
+	oneMark  = `{"marks":[{"key":"book","byte":0,"note":"Remember the boat"}]}`
+	twoMarks = `{"marks":[{"key":"book","byte":0,"note":"Remember the boat"},{"key":"book","byte":12}]}`
+)
+
 func preferencesRequest(t *testing.T, api *LocalAPI, method, tag, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, "http://127.0.0.1:8080/library/preferences", strings.NewReader(body))
@@ -37,7 +42,7 @@ func TestPreferencesKeepWhatAnotherWindowSaved(t *testing.T) {
 	if empty.Code != 200 || empty.Header().Get("ETag") != "" || strings.TrimSpace(empty.Body.String()) != "{}" {
 		t.Fatalf("новий профіль: %d %q", empty.Code, empty.Body.String())
 	}
-	saved := preferencesRequest(t, first, "PUT", "", `{"marks":[1]}`)
+	saved := preferencesRequest(t, first, "PUT", "", oneMark)
 	tag := saved.Header().Get("ETag")
 	if saved.Code != 204 || tag == "" {
 		t.Fatalf("перший запис: %d", saved.Code)
@@ -46,41 +51,76 @@ func TestPreferencesKeepWhatAnotherWindowSaved(t *testing.T) {
 		assertErrorCode(t, preferencesRequest(t, second, "PUT", stale, `{"marks":[]}`), 412, "preferences_changed")
 	}
 	latest := preferencesRequest(t, second, "GET", "", "")
-	if strings.TrimSpace(latest.Body.String()) != `{"marks":[1]}` || latest.Header().Get("ETag") != tag {
+	if strings.TrimSpace(latest.Body.String()) != oneMark || latest.Header().Get("ETag") != tag {
 		t.Fatalf("закладку втрачено: %s", latest.Body.String())
 	}
-	if rec := preferencesRequest(t, second, "PUT", tag, `{"marks":[1,2]}`); rec.Code != 204 {
+	if rec := preferencesRequest(t, second, "PUT", tag, twoMarks); rec.Code != 204 {
 		t.Fatalf("актуальний запис відхилено: %d", rec.Code)
 	}
 	assertErrorCode(t, preferencesRequest(t, first, "PUT", tag, `{}`), 412, "preferences_changed")
 }
 
 func TestDamagedPreferencesFallBackToTheBackup(t *testing.T) {
+	for name, damaged := range map[string]string{
+		"truncated":  `{"marks":[1,2]`,
+		"wrong type": `{"marks":"not-an-array"}`,
+		"bad entry":  `{"marks":[{"key":"book","byte":0},null]}`,
+	} {
+		t.Run(name, func(t *testing.T) { checkPreferencesRecovery(t, damaged) })
+	}
+}
+
+func checkPreferencesRecovery(t *testing.T, damaged string) {
+	t.Helper()
 	api := newTestLocalAPI(t, nil)
 	api.shelf.dir = t.TempDir()
-	tag := preferencesRequest(t, api, "PUT", "", `{"marks":[1]}`).Header().Get("ETag")
-	preferencesRequest(t, api, "PUT", tag, `{"marks":[1,2]}`)
+	tag := preferencesRequest(t, api, "PUT", "", oneMark).Header().Get("ETag")
+	preferencesRequest(t, api, "PUT", tag, twoMarks)
 	path := filepath.Join(api.shelf.dir, preferencesFile)
-	damaged := `{"marks":[1,2]`
 	if err := os.WriteFile(path, []byte(damaged), 0600); err != nil {
 		t.Fatal(err)
 	}
 
 	rec := preferencesRequest(t, api, "GET", "", "")
-	if rec.Code != 200 || rec.Header().Get("X-Folio-Recovered") != "backup" || strings.TrimSpace(rec.Body.String()) != `{"marks":[1]}` {
+	if rec.Code != 200 || rec.Header().Get("X-Folio-Recovered") != "backup" || strings.TrimSpace(rec.Body.String()) != oneMark {
 		t.Fatalf("резервну копію не використано: %d %s", rec.Code, rec.Body.String())
 	}
 	if data, _ := os.ReadFile(path); string(data) != damaged {
 		t.Fatal("читання змінило пошкоджений файл")
 	}
-	if rec := preferencesRequest(t, api, "PUT", rec.Header().Get("ETag"), `{"marks":[1,3]}`); rec.Code != 204 {
+	if rec := preferencesRequest(t, api, "PUT", rec.Header().Get("ETag"), oneMark); rec.Code != 204 {
 		t.Fatalf("запис після відновлення: %d", rec.Code)
 	}
 	if data, _ := os.ReadFile(filepath.Join(api.shelf.dir, preferencesDamaged)); string(data) != damaged {
 		t.Fatalf("пошкоджений файл не збережено: %q", data)
 	}
-	if data, _ := os.ReadFile(filepath.Join(api.shelf.dir, preferencesBackup)); string(data) != `{"marks":[1]}` {
+	if data, _ := os.ReadFile(filepath.Join(api.shelf.dir, preferencesBackup)); string(data) != oneMark {
 		t.Fatalf("пошкоджений файл замінив резервну копію: %q", data)
+	}
+}
+
+func TestPreferencesRejectInvalidCollectionsBeforeWriting(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	tag := preferencesRequest(t, api, "PUT", "", oneMark).Header().Get("ETag")
+	for _, body := range []string{
+		`{"marks":null}`, `{"marks":"not-an-array"}`, `{"marks":[1]}`,
+		`{"marks":[{"byte":1}]}`, `{"marks":[{"key":"book"}]}`,
+		`{"marks":[{"key":"book","byte":-1}]}`, `{"marks":[{"key":"book","byte":1.5}]}`,
+		`{"marks":[{"key":"book","byte":9007199254740992}]}`,
+		`{"marks":[{"key":"book","byte":0,"note":false}]}`,
+		`{"favorites":{}}`, `{"finished":["book",null]}`, `{"recent":42}`,
+		`{"profiles":[]}`, `{"profiles":{"book":"oops"}}`,
+	} {
+		if rec := preferencesRequest(t, api, "PUT", tag, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("PUT %s: %d", body, rec.Code)
+		}
+	}
+	if rec := preferencesRequest(t, api, "GET", "", ""); strings.TrimSpace(rec.Body.String()) != oneMark {
+		t.Fatalf("invalid PUT replaced a bookmark: %s", rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(api.shelf.dir, preferencesBackup)); !os.IsNotExist(err) {
+		t.Fatal("invalid PUT rotated the backup")
 	}
 }
 
@@ -142,7 +182,7 @@ func TestConcurrentPreferenceWritesHaveOneWinner(t *testing.T) {
 	for range 8 {
 		api := newTestLocalAPI(t, nil)
 		api.shelf.dir = dir
-		wg.Go(func() { codes <- preferencesRequest(t, api, "PUT", "", `{"marks":[1]}`).Code })
+		wg.Go(func() { codes <- preferencesRequest(t, api, "PUT", "", oneMark).Code })
 	}
 	wg.Wait()
 	close(codes)

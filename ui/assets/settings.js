@@ -22,16 +22,23 @@ function mergeFields(base,mine,theirs){
 }
 // Items this window added or moved to the front stay in front. The rest keeps
 // the order on disk, without the items removed here.
-function mergeItems(base,mine,theirs,id){
+function mergeItems(base,mine,theirs,id,merge){
   const list=v=>Array.isArray(v)?v:[];
   const index=v=>new Map(list(v).map(item=>[id(item),item]));
-  const before=index(base), own=index(mine), first=list(base).length?id(base[0]):undefined;
+  const before=index(base), own=index(mine), saved=index(theirs), first=list(base).length?id(base[0]):undefined;
   const front=own.has(first)?[...own.keys()].indexOf(first):0;
   const lead=[...own].filter(([key],i)=>!before.has(key)||i<front);
   const leading=new Set(lead.map(([key])=>key));
-  const rest=[...index(theirs)].filter(([key])=>!leading.has(key)&&(own.has(key)||!before.has(key)))
-    .map(([key,item])=>own.has(key)&&!equalValues(before.get(key),own.get(key))?own.get(key):item);
-  return [...lead.map(([,item])=>item),...rest];
+  const rest=[...saved].filter(([key])=>!leading.has(key)&&(own.has(key)||!before.has(key)));
+  return [...lead,...rest].map(([key,item])=>merge&&own.has(key)&&saved.has(key)
+    ?merge(before.get(key),own.get(key),saved.get(key)):item);
+}
+function mergeBookmark(base={},mine,theirs){
+  // Older forms submitted both fields, including an untouched, empty input.
+  // Only an existing value can be deliberately cleared.
+  const changes={...mine};
+  for(const key of ["name","note"])if(base[key]===undefined&&changes[key]==="")delete changes[key];
+  return mergeFields(base,changes,theirs);
 }
 function mergeProfiles(base,mine,theirs){
   const result={};
@@ -45,7 +52,7 @@ function mergeProfiles(base,mine,theirs){
 function mergeSettings(base,mine,theirs){
   const result=mergeFields(base,mine,theirs);
   for(const key of ["favorites","finished","recent"])result[key]=mergeItems(base[key],mine[key],theirs[key],v=>v);
-  result.marks=mergeItems(base.marks,mine.marks,theirs.marks,m=>m.key+":"+m.byte);
+  result.marks=mergeItems(base.marks,mine.marks,theirs.marks,m=>m.key+":"+m.byte,mergeBookmark);
   result.profiles=mergeProfiles(...[base,mine,theirs].map(v=>isObject(v.profiles)?v.profiles:{}));
   return result;
 }

@@ -309,7 +309,7 @@ function indexText(text) {
   for(const {index,title} of findHeadings(text)){
     offset+=encoder.encode(text.slice(previous,index)).length;
     previous=index;
-    if(!chapters.length && offset>0 && text.slice(0,index).trim())chapters.push({byte:0,title:"Opening"});
+    if(!chapters.length && offset>0)chapters.push({byte:0,title:"Opening"});
     chapters.push({byte:offset,title});
     if(chapters.length===1500)break;
   }
@@ -343,7 +343,8 @@ function timebar(byte){
   $("seek").setAttribute("aria-valuetext",Math.round(fraction*100)+"% of "+(chapter?"chapter":"book"));
   paintRange($("seek"));
   const idx=chapterIndex(byte), first=chapters[idx].byte, last=chapters[idx+1]?.byte??selected.size;
-  $("progressText").textContent=(chapters.length>1?"Ch. "+Math.floor(100*(byte-first)/(last-first))+"% · ":"")+"Book "+Math.floor(100*byte/selected.size)+"%";
+  const chapterPercent=Math.max(0,Math.min(100,Math.floor(100*(byte-first)/(last-first))));
+  $("progressText").textContent=(chapters.length>1?"Ch. "+chapterPercent+"% · ":"")+"Book "+Math.floor(100*byte/selected.size)+"%";
 }
 function render(){
   const locked=!selected||busy||!connected||state==="stopping";
@@ -626,11 +627,13 @@ function removeMark(mark){
 }
 function editBookmark(mark){
   $("markContext").textContent=mark.label;
-  $("markName").value=mark.name||"";
-  $("markNote").value=mark.note||"";
+  const name=mark.name||"", note=mark.note||"";
+  $("markName").value=name;
+  $("markNote").value=note;
   $("editMark").onsubmit=e=>{
     e.preventDefault();
-    mark.name=$("markName").value.trim();mark.note=$("markNote").value.trim();
+    if($("markName").value!==name)mark.name=$("markName").value.trim();
+    if($("markNote").value!==note)mark.note=$("markNote").value.trim();
     panel.close();refreshMarks();
   };
   showPanel("editMark","Edit bookmark");
@@ -954,7 +957,7 @@ function showReader(show){
 }
 function fillPage(start,end){
   pageStart=start;
-  nextStart=end??(start+7200>=data.length?data.length:textMap.word(start+7200));
+  nextStart=end??textMap.pageBoundary(start+7200);
   const fragment=document.createDocumentFragment();
   lit=null;
   lines=[];
@@ -962,7 +965,13 @@ function fillPage(start,end){
     const span=element("span","",segment);
     if(segment.trim()){
       span.title="Play from this sentence";
-      span.onclick=()=>command(async()=>{setFollow(true);await seek(word,true,true);});
+      // A long sentence may still span pages. Resolve its start with the
+      // same context used by the repeat button, not just the visible text.
+      const firstOnPage=start>0&&!lines.length;
+      span.onclick=()=>command(async()=>{
+        setFollow(true);
+        await seek(firstOnPage?textMap.sentence(word):word,true,true);
+      });
       lines.push({start:from,end,span});
     }
     fragment.append(span);
@@ -975,7 +984,7 @@ function readPage(byte,force=false){
   if(!following)return;
   const at=Math.min(byte,data.length-1);
   if(force || !$("passage").childNodes.length || at<pageStart || at>=nextStart || nextStart<data.length&&nextStart-at<900){
-    fillPage(textMap.word(Math.max(0,at-2100)));
+    fillPage(textMap.pageBoundary(at-2100));
     force=true;
   }
   const hit=lines.find(l=>at<l.end);
@@ -1022,7 +1031,7 @@ scrollText.addEventListener("keydown",e=>{
 $("read").onclick=()=>preview?spotlight(selected):showReader(true);
 $("back").onclick=()=>{showReader(false);$("read").focus({preventScroll:true});};
 $("follow").onclick=()=>{setFollow(true);readPage(pos(),true);};
-$("prevPage").onclick=()=>{browse();fillPage(textMap.word(Math.max(0,pageStart-7200)),pageStart);scrollText.scrollTop=scrollText.scrollHeight;};
+$("prevPage").onclick=()=>{browse();fillPage(textMap.pageBoundary(pageStart-7200),pageStart);scrollText.scrollTop=scrollText.scrollHeight;};
 $("nextPage").onclick=()=>{browse();fillPage(nextStart);scrollText.scrollTop=0;};
 $("typeStyle").onclick=()=>showPanel("readingPrefs","Reading appearance");
 for(const id of ["larger","smaller"])$(id).onclick=()=>{

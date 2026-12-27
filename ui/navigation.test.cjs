@@ -65,6 +65,57 @@ test("a step forward passes the whole sentence after an abbreviation",()=>{
   assert.match(book.excerpt(book.sentence(0,2)),/^“But it is/);
 });
 
+test("a page break after Mr. keeps the whole sentence on the next page",()=>{
+  const prefix="This is a sentence. ".repeat(358);
+  const line="On a very cold and windy day we met Mr. Jackson on a little bridge. ";
+  const book=map(prefix+line+"Another sentence. ".repeat(500));
+  assert.equal(encode(prefix+line.split("Jackson")[0]).length,7200);
+  const split=book.pageBoundary(7200);
+  assert.equal(split,7160);
+  const first=book.sentences(split,book.pageBoundary(split+7200))[0];
+  assert.equal(first.segment,line);
+  assert.equal(first.word,book.sentence(7200));
+  assert.equal(book.pageBoundary(split-7200),0);
+});
+
+test("the first visible word of a long sentence can seek into the previous page",()=>{
+  const prefix="This is a sentence. ".repeat(250);
+  const book=map(prefix+"On a very long day "+"cold ".repeat(439)+"Mr. Jackson stopped. More text.");
+  const split=book.pageBoundary(7200);
+  const first=book.sentences(split,book.bytes.length)[0];
+  assert.ok(first.word>prefix.length);
+  assert.equal(book.sentence(first.word),encode(prefix).length);
+});
+
+test("page boundaries keep multibyte text intact and always advance",()=>{
+  for(const text of ["Їжак 🦔 біжить. ".repeat(1300),"📚".repeat(6000),"A."+" ".repeat(17000)+"B."]){
+    const book=map(text), parts=[];
+    for(let pos=0;pos<book.bytes.length;){
+      const end=book.pageBoundary(pos+7200);
+      assert.ok(end>pos&&end<=book.bytes.length);
+      assert.notEqual(book.bytes[end]&192,128);
+      parts.push(...book.sentences(pos,end).map(s=>s.segment));
+      pos=end;
+    }
+    assert.equal(parts.join(""),text);
+  }
+});
+
+test("the eleventh chapter is recognized in both Russian and Ukrainian",()=>{
+  const titles=["Глава десятая","Глава одиннадцатая","Глава двенадцатая","Розділ одинадцятий"];
+  assert.deepEqual(TextMap.findHeadings(titles.join("\nТекст.\n")).map(h=>h.title),titles);
+});
+
+test("initial whitespace belongs to chapter one, real opening text stays separate",()=>{
+  const body="   Chapter One\n\nA story.\n\n  Chapter Two\n\nThe end.";
+  for(const prefix of ["","\r\n\t ","\uFEFF  "]){
+    const text=prefix+body, headings=TextMap.findHeadings(text);
+    assert.equal(headings[0].index,0);
+    assert.equal(headings[1].index,text.indexOf("Chapter Two"));
+  }
+  assert.equal(TextMap.findHeadings("Intro.\n"+body)[0].index,10);
+});
+
 test("chapter headings in words, numbers and three languages",()=>{
   const titles=text=>TextMap.findHeadings(text).map(h=>h.title);
   assert.deepEqual(titles("Chapter One\n\nText.\n\nCHAPTER TWENTY-ONE: The End\n\nText."),["Chapter One","Chapter TWENTY-ONE · The End"]);
