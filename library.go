@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"os"
@@ -14,10 +16,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/igor-zatochniy/tts-reader/internal/book"
+	"github.com/igor-zatochniy/tts-reader/internal/playback"
 	"github.com/igor-zatochniy/tts-reader/internal/progress"
+	"github.com/igor-zatochniy/tts-reader/internal/tts"
 )
 
 //go:embed editions/*.txt
@@ -32,6 +37,7 @@ type edition struct {
 	Size     int64  `json:"size"`
 	Position int64  `json:"position"`
 	Added    int64  `json:"added"`
+	HasCover bool   `json:"hasCover,omitempty"`
 }
 
 type library struct {
@@ -159,7 +165,9 @@ func (l *library) list() ([]edition, error) {
 		if err != nil || !text.Mode().IsRegular() || text.Size() > maxImport {
 			continue
 		}
-		items = append(items, edition{Key: key, Title: string(title), Size: text.Size(), Added: info.ModTime().UnixMilli()})
+		cover, err := os.Lstat(filepath.Join(l.dir, key+".jpg"))
+		hasCover := err == nil && cover.Mode().IsRegular() && cover.Size() <= maxJSONBodySize
+		items = append(items, edition{Key: key, Title: string(title), Size: text.Size(), Added: info.ModTime().UnixMilli(), HasCover: hasCover})
 	}
 	imported := items[len(order):]
 	sort.SliceStable(imported, func(i, j int) bool { return imported[i].Added > imported[j].Added })
@@ -188,6 +196,39 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.URL.Path == "/library/cover":
+		l.cover(w, r)
+	case r.Method == "POST" && r.URL.Path == "/library/restart":
+		var input struct {
+			playback.StartRequest
+			Target *int64 `json:"target"`
+			Play   bool   `json:"play"`
+		}
+		if err := readJSON(w, r, &input); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		s, err := api.playback.RestartContext(ctx, input.StartRequest, input.Target, input.Play)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writePlaybackSnapshot(w, 200, s)
+	case r.Method == "POST" && r.URL.Path == "/library/preview":
+		api.previewVoice(w, r)
+	case r.Method == "PUT" && r.URL.Path == "/library/mini" && api.mini != nil:
+		var input struct {
+			Enabled *bool `json:"enabled"`
+			Pinned  bool  `json:"pinned"`
+		}
+		if err := readJSON(w, r, &input); err != nil || input.Enabled == nil {
+			writeAPIError(w, ErrInvalidJSON)
+			return
+		}
+		api.mini(*input.Enabled, input.Pinned)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == "GET" && r.URL.Path == "/library/books":
 		items, err := l.list()
 		if err != nil {
@@ -247,6 +288,10 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := os.Remove(title); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		if err := os.Remove(filepath.Join(l.dir, key+".jpg")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			writeAPIError(w, err)
 			return
 		}
@@ -319,7 +364,7 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/library/preferences" && (r.Method == "GET" || r.Method == "PUT"):
 		path := filepath.Join(l.dir, "preferences.json")
 		if r.Method == "GET" {
-			data, err := progress.ReadFile(path)
+			data, err := readLibraryFile(path)
 			if errors.Is(err, os.ErrNotExist) {
 				writeJSON(w, 200, struct{}{})
 				return
@@ -331,7 +376,7 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, json.RawMessage(data))
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, progress.MaxProgressFileSize))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodySize))
 		if err != nil || !json.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 			writeAPIError(w, ErrInvalidJSON)
 			return
@@ -344,4 +389,113 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Нотатки й цитати можуть перевищити 64 КіБ. Ліміт файлу прогресу не змінюємо.
+func readLibraryFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxJSONBodySize {
+		return nil, progress.ErrFormat
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxJSONBodySize+1))
+	if len(data) > maxJSONBodySize {
+		return nil, progress.ErrFormat
+	}
+	return data, err
+}
+
+func (l *library) cover(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if _, classic := builtins[key]; classic || !validKey(key) {
+		writeAPIError(w, book.ErrNotFound)
+		return
+	}
+	var data []byte
+	if r.Method == "PUT" {
+		var err error
+		data, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodySize))
+		cfg, decodeErr := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil || decodeErr != nil || cfg.Width != 480 || cfg.Height != 720 {
+			writeError(w, 400, "invalid_cover", "Choose a different cover image.")
+			return
+		}
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			writeError(w, 400, "invalid_cover", "Could not read this image.")
+			return
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if info, err := os.Lstat(filepath.Join(l.dir, key+".title")); err != nil || !info.Mode().IsRegular() {
+		writeAPIError(w, book.ErrNotFound)
+		return
+	}
+	path := filepath.Join(l.dir, key+".jpg")
+	switch r.Method {
+	case "GET":
+		data, err := readLibraryFile(path)
+		if err != nil {
+			writeAPIError(w, book.ErrNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	case "PUT":
+		if err := progress.WriteFileReplace(path, data, 0600); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+	case "DELETE":
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			writeAPIError(w, err)
+			return
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (api *LocalAPI) previewVoice(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Voice  string `json:"voice"`
+		Rate   int    `json:"rate"`
+		Volume *int   `json:"volume"`
+		Sample string `json:"sample"`
+	}
+	if err := readJSON(w, r, &input); err != nil || len(input.Voice) > 512 || utf8.RuneCountInString(input.Sample) > 96 || strings.TrimSpace(input.Sample) == "" {
+		writeAPIError(w, ErrInvalidJSON)
+		return
+	}
+	if _, err := playback.ValidateStartRequest(playback.StartRequest{BookID: "preview", Rate: input.Rate, Volume: input.Volume}); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if api.playback.Snapshot().State == playback.Playing || !api.previewing.CompareAndSwap(false, true) {
+		writeAPIError(w, playback.ErrActive)
+		return
+	}
+	defer api.previewing.Store(false)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	engine := api.engines(tts.Config{Voice: input.Voice, Rate: input.Rate, Volume: input.Volume, TTSTimeout: 20 * time.Second})
+	if live, ok := engine.(tts.LiveEngine); ok {
+		defer live.Close()
+	}
+	if err := engine.Speak(ctx, input.Sample); err != nil {
+		writeError(w, 500, "preview_failed", "Could not play the sample with this voice.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

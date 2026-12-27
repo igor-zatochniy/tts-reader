@@ -76,10 +76,13 @@ func runDesktop() int {
 	defer window.Destroy()
 	window.SetSize(360, 520, webview.HintMin)
 	api.fullscreen = desktopFullscreen(window)
+	api.mini = desktopMini(window)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	window.Navigate("http://" + addr + "/?token=" + token)
+	closeMedia := desktopMedia(window, api.playback)
 	window.Run()
+	closeMedia()
 	api.BeginShutdown()
 	cancel()
 	shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -95,6 +98,57 @@ func runDesktop() int {
 		return showProblem("Folio could not close cleanly. Check your last saved position when you reopen the book.")
 	}
 	return 0
+}
+
+// Використовуємо той самий WebView, щоб у мініплеєра не було другої
+// сесії, таймера чи копії налаштувань. Зберігаємо також розгорнутий стан.
+func desktopMini(window webview.WebView) func(bool, bool) {
+	user := windows.NewLazySystemDLL("user32.dll")
+	hwnd := uintptr(window.Window())
+	var placement struct {
+		Length, Flags, ShowCmd uint32
+		Min, Max               [2]int32
+		Normal                 windows.Rect
+	}
+	placement.Length = uint32(unsafe.Sizeof(placement))
+	var compact bool
+	return func(enabled, pinned bool) {
+		window.Dispatch(func() {
+			const (
+				topmost      = ^uintptr(0)
+				notTopmost   = ^uintptr(1)
+				noActivate   = 0x10
+				noMoveOrSize = 3
+			)
+			order := notTopmost
+			if enabled && pinned {
+				order = topmost
+			}
+			set := user.NewProc("SetWindowPos")
+			if enabled && !compact {
+				ok, _, _ := user.NewProc("GetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&placement)))
+				if ok == 0 {
+					return
+				}
+				if placement.ShowCmd == 3 { // SW_SHOWMAXIMIZED
+					user.NewProc("ShowWindow").Call(hwnd, 9)
+				}
+				dpi, _, _ := user.NewProc("GetDpiForWindow").Call(hwnd)
+				if dpi == 0 {
+					dpi = 96
+				}
+				window.SetSize(int(350*dpi/96), int(220*dpi/96), webview.HintMin)
+				set.Call(hwnd, order, 0, 0, 438*dpi/96, 248*dpi/96, noActivate|2)
+			} else {
+				set.Call(hwnd, order, 0, 0, 0, 0, noActivate|noMoveOrSize)
+				if !enabled && compact {
+					window.SetSize(360, 520, webview.HintMin)
+					user.NewProc("SetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&placement)))
+				}
+			}
+			compact = enabled
+		})
+	}
 }
 
 // Зберігаємо межі й стиль саме цього вікна, зокрема на додатковому моніторі.

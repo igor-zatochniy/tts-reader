@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/jpeg"
 	"os"
 	"strings"
 	"testing"
@@ -79,5 +82,75 @@ func TestPlaybackVoiceLimits(t *testing.T) {
 	routes := newTestLocalAPI(t, nil).Routes()
 	for _, fields := range []string{`"rate":11`, `"rate":-11`, `"volume":101`, `"volume":-1`} {
 		assertErrorCode(t, performRawJSON(t, routes, "POST", "/api/v1/playback", `{"book_id":"id",`+fields+`}`), 400, "invalid_voice_settings")
+	}
+}
+
+func TestLibraryCoversStayPrivateAndFollowTheCopy(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	routes := api.Routes()
+	item, err := api.shelf.importText("Роман", []byte("Початок."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/library/cover?key="
+	url := base + item.Key
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		assertErrorCode(t, performJSONWithoutToken(t, routes, method, url, nil), 401, "api_token_required")
+	}
+	for _, key := range []string{order[0], "../file", strings.Repeat("f", 64)} {
+		assertErrorCode(t, performJSON(t, routes, "GET", base+key, nil), 404, "book_not_found")
+	}
+	assertErrorCode(t, performRawJSON(t, routes, "PUT", url, "invalid"), 400, "invalid_cover")
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 480, 720)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if rec := performRawJSON(t, routes, "PUT", url, data.String()); rec.Code != 204 {
+		t.Fatal(rec.Body.String())
+	}
+	got := performJSON(t, routes, "GET", url, nil)
+	if got.Code != 200 || got.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(got.Body.Bytes(), data.Bytes()) {
+		t.Fatal("cover did not round trip")
+	}
+	items, err := api.shelf.list()
+	if err != nil || !items[len(items)-1].HasCover {
+		t.Fatalf("cover missing: %v", err)
+	}
+	if rec := performJSON(t, routes, "DELETE", "/library/book?key="+item.Key, nil); rec.Code != 204 {
+		t.Fatal(rec.Body.String())
+	}
+	if _, err := api.shelf.importText("Роман", []byte("Початок.")); err != nil {
+		t.Fatal(err)
+	}
+	assertErrorCode(t, performJSON(t, routes, "GET", url, nil), 404, "book_not_found")
+}
+
+func TestLibraryVoicePreviewDoesNotStartPlayback(t *testing.T) {
+	var sample string
+	api := newTestLocalAPI(t, func(s string) error { sample = s; return nil })
+	api.shelf.dir = t.TempDir()
+	routes := api.Routes()
+	for _, path := range []string{"/library/preview", "/library/restart"} {
+		assertErrorCode(t, performJSONWithoutToken(t, routes, "POST", path, nil), 401, "api_token_required")
+	}
+	assertErrorCode(t, performRawJSON(t, routes, "POST", "/library/preview", `{"sample":"one","rate":11}`), 400, "invalid_voice_settings")
+	before := api.playback.Snapshot()
+	rec := performRawJSON(t, routes, "POST", "/library/preview", `{"sample":"Ще одне речення.","rate":2,"volume":0}`)
+	if rec.Code != 204 || sample != "Ще одне речення." || api.playback.Snapshot() != before {
+		t.Fatalf("preview: %d %q", rec.Code, sample)
+	}
+}
+
+func TestPreferencesWithLongBookmarks(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	routes := api.Routes()
+	body := `{"note":"` + strings.Repeat("Ї", 40000) + `"}`
+	if rec := performRawJSON(t, routes, "PUT", "/library/preferences", body); rec.Code != 204 {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := performJSON(t, routes, "GET", "/library/preferences", nil); strings.TrimSpace(rec.Body.String()) != body {
+		t.Fatal("truncated notes")
 	}
 }

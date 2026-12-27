@@ -31,6 +31,8 @@ type LocalAPI struct {
 	shuttingDown atomic.Bool
 	shelf        *library
 	fullscreen   func(bool)
+	mini         func(bool, bool)
+	previewing   atomic.Bool
 }
 
 func isAllowedOrigin(r *http.Request) bool {
@@ -143,7 +145,7 @@ func (api *LocalAPI) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'")
 	_, _ = io.WriteString(w, localDashboardHTML)
 }
 

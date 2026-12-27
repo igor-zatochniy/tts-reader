@@ -1439,6 +1439,67 @@ func (v *trackedTestVoice) SetVolume(_ context.Context, value int) error {
 }
 func (v *trackedTestVoice) Close() {}
 
+func TestRestartKeepsCurrentWordAndPause(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	voices := make(chan *trackedTestVoice, 4)
+	m := NewManager(func(cfg tts.Config) tts.Engine {
+		v := &trackedTestVoice{started: make(chan struct{})}
+		voices <- v
+		return v
+	}, time.Second, NewEventBroker())
+	defer m.Stop(ctx)
+	b := mustBook(t, writeTempBook(t, "Текст для перевірки. Друге речення."))
+	req := StartRequest{BookID: b.ID}
+	if _, err := m.Start(b, req); err != nil {
+		t.Fatal(err)
+	}
+	first := <-voices
+	select {
+	case <-first.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := m.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	bad := int64(1)
+	if _, err := m.RestartContext(ctx, req, &bad, false); !errors.Is(err, progress.ErrPositionInside) || m.Snapshot().State != Paused {
+		t.Fatalf("invalid offset interrupted session: %v", err)
+	}
+	req.Rate, req.Voice = 2, "Other voice"
+	s, err := m.RestartContext(ctx, req, nil, false)
+	if err != nil || s.State != Paused || s.CurrentByte != int64(len("Текст ")) || s.Voice != req.Voice {
+		t.Fatalf("restart: %+v %v", s, err)
+	}
+	assertSavedPosition(t, b.SaveFile, s.CurrentByte)
+	second := <-voices
+	target := int64(len("Текст для перевірки. "))
+	s, err = m.RestartContext(ctx, req, &target, false)
+	if err != nil || s.State != Paused || s.CurrentByte != target {
+		t.Fatalf("seek: %+v %v", s, err)
+	}
+	select {
+	case <-second.started:
+		t.Fatal("speech started during pause")
+	default:
+	}
+	third := <-voices
+	if _, err := m.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-third.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	target = 0
+	s, err = m.RestartContext(ctx, req, &target, false)
+	if err != nil || s.State != Playing || s.CurrentByte != 0 {
+		t.Fatalf("playing seek: %+v %v", s, err)
+	}
+}
+
 func TestTransientWordNeverReplacesSavedPosition(t *testing.T) {
 	voice := &trackedTestVoice{started: make(chan struct{})}
 	manager := NewManager(func(tts.Config) tts.Engine { return voice }, time.Second, NewEventBroker())

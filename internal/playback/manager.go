@@ -128,6 +128,8 @@ type playbackSession struct {
 	stopFinished  bool
 	engineStopErr error
 	finalErr      error
+	resumeAt      *int64 // Тільки явна зміна налаштувань або перехід, не звичайний Stop.
+	coldPause     bool
 }
 
 type sessionResult struct {
@@ -259,6 +261,61 @@ func (m *PlaybackManager) StartContext(opCtx context.Context, book bookpkg.Book,
 	}
 	defer m.controlMu.Unlock()
 
+	return m.startLocked(opCtx, book, req, false)
+}
+
+// RestartContext змінює голос або позицію активної книги. Без target беремо
+// останнє слово SAPI, а без подій слова — початок поточного фрагмента.
+// Поки триває перехід, інший запит не може підмінити книгу чи зняти паузу.
+func (m *PlaybackManager) RestartContext(ctx context.Context, req StartRequest, target *int64, play bool) (PlaybackSnapshot, error) {
+	if _, err := ValidateStartRequest(req); err != nil {
+		return PlaybackSnapshot{}, err
+	}
+	if err := m.controlMu.LockContext(ctx); err != nil {
+		return PlaybackSnapshot{}, err
+	}
+	defer m.controlMu.Unlock()
+	m.mu.Lock()
+	if m.shuttingDown.Load() {
+		m.mu.Unlock()
+		return PlaybackSnapshot{}, ErrShuttingDown
+	}
+	session, book := m.active, m.book
+	if session == nil || book.ID != req.BookID || (m.state != Playing && m.state != Paused) {
+		m.mu.Unlock()
+		return PlaybackSnapshot{}, ErrNotPlaying
+	}
+	paused := m.state == Paused && !play
+	at := max(m.spokenByte, m.currentByte)
+	m.mu.Unlock()
+	if target != nil {
+		at = *target
+	}
+	if at < 0 || at >= book.Size {
+		return PlaybackSnapshot{}, progress.ErrPositionOutside
+	}
+	if ok, err := chunk.IsFileUTF8Boundary(book.Path, at, book.Size); err != nil {
+		return PlaybackSnapshot{}, err
+	} else if !ok {
+		return PlaybackSnapshot{}, progress.ErrPositionInside
+	}
+	if err := ctx.Err(); err != nil {
+		return PlaybackSnapshot{}, err
+	}
+	m.mu.Lock()
+	if m.active != session || session.stopStarted || m.shuttingDown.Load() {
+		m.mu.Unlock()
+		return PlaybackSnapshot{}, ErrNotPlaying
+	}
+	session.resumeAt = &at
+	// stopLocked приймає вже захоплений mu і звільняє його до зупинки рушія.
+	if snap, err := m.stopLocked(ctx); err != nil {
+		return snap, err
+	}
+	return m.startLocked(ctx, book, req, paused)
+}
+
+func (m *PlaybackManager) startLocked(opCtx context.Context, book bookpkg.Book, req StartRequest, paused bool) (PlaybackSnapshot, error) {
 	if m.shuttingDown.Load() {
 		return PlaybackSnapshot{}, ErrShuttingDown
 	}
@@ -352,8 +409,14 @@ func (m *PlaybackManager) StartContext(opCtx context.Context, book bookpkg.Book,
 		progressLease: progressLease,
 		stopDone:      make(chan struct{}),
 	}
+	event := "playback.started"
 	m.state = Playing
+	if paused {
+		m.state, event = Paused, "playback.paused"
+		session.coldPause = true
+	}
 	m.book = book
+	m.spokenByte = 0
 	m.currentByte = startPos
 	m.currentChunkStart = startPos
 	m.durablePosition = startPos
@@ -361,7 +424,7 @@ func (m *PlaybackManager) StartContext(opCtx context.Context, book bookpkg.Book,
 	m.chunkSize = chunkSize
 	m.lastErr = nil
 	m.active = session
-	snapshot := m.publishLocked("playback.started")
+	snapshot := m.publishLocked(event)
 	m.mu.Unlock()
 	leaseOwned = false
 
@@ -389,7 +452,7 @@ func (m *PlaybackManager) changePause(from, to, event string, invalid error) (Pl
 	if m.state != from || session == nil {
 		return m.snapshotLocked(), invalid
 	}
-	if live, ok := session.engine.(tts.LiveEngine); ok {
+	if live, ok := session.engine.(tts.LiveEngine); ok && !session.coldPause {
 		// Не тримаємо mu, поки Windows підтверджує команду.
 		m.mu.Unlock()
 		err := live.SetPaused(session.ctx, to == Paused)
@@ -402,6 +465,7 @@ func (m *PlaybackManager) changePause(from, to, event string, invalid error) (Pl
 		}
 	}
 	m.state = to
+	session.coldPause = false
 	if to == Playing {
 		m.cond.Broadcast()
 	}
@@ -444,6 +508,11 @@ func (m *PlaybackManager) Stop(ctx context.Context) (PlaybackSnapshot, error) {
 	}
 
 	m.mu.Lock()
+	return m.stopLocked(ctx)
+}
+
+// Викликається під m.mu. На всіх шляхах повернення m.mu вже звільнений.
+func (m *PlaybackManager) stopLocked(ctx context.Context) (PlaybackSnapshot, error) {
 	session := m.active
 	if session == nil {
 		m.state = Stopped
@@ -832,7 +901,15 @@ func (m *PlaybackManager) finalizeSession(session *playbackSession, book bookpkg
 		eventType = "playback.failed"
 	default:
 		position := m.durablePosition
+		if session.resumeAt != nil {
+			position = *session.resumeAt
+		}
 		saveErr := m.progress.Save(book, position)
+		if saveErr == nil {
+			m.durablePosition = position
+		} else {
+			position = m.durablePosition
+		}
 		finalErr = errors.Join(terminalEngineStopError(session.engineStopErr), saveErr)
 		m.state = Stopped
 		m.currentByte = position

@@ -7,6 +7,7 @@
 <title>Folio | Audiobook TTS Reader</title>
 <link rel="icon" href="/assets/mark.svg">
 <link rel="stylesheet" href="/assets/folio.css">
+<script defer src="/assets/navigation.js"></script>
 <script defer src="/assets/player.js"></script>
 </head>
 <body>
@@ -26,6 +27,7 @@
 <main class="wrap">
   <section id="spotlight" aria-label="Selected book">
     <div class="landscape" id="scene" aria-hidden="true"></div>
+    <button class="glass" id="editBook" title="Edit book and cover" hidden><i data-i="pencil"></i></button>
     <div class="heroCover cover" id="big"></div>
     <div class="feature">
       <div class="caption"><i data-i="audio-lines"></i><span id="mode" role="status">Opening library</span></div>
@@ -61,8 +63,15 @@
     <div class="heading"><button id="back" title="Back to library"><i data-i="arrow-left"></i></button><h2 id="readerTitle"></h2>
     <button id="typeStyle" title="Reading appearance"><i data-i="type"></i></button>
     <button id="smaller" title="Smaller type"><i data-i="minus"></i></button><button id="larger" title="Larger type"><i data-i="plus"></i></button></div>
-    <div id="scrollText" tabindex="0" role="region" aria-label="Book text"><article id="passage"></article></div>
-    <div class="pages"><button id="prevPage"><i data-i="chevron-left"></i>Previous</button><button id="follow"><i data-i="audio-lines"></i>Follow voice</button><button id="nextPage">Next<i data-i="chevron-right"></i></button></div>
+    <div id="scrollText" tabindex="0" role="region" aria-label="Book text" aria-describedby="shortcuts"><article id="passage"></article></div>
+    <div class="pages">
+      <button id="prevPage" title="Previous page"><i data-i="chevron-left"></i></button>
+      <button id="prevParagraph" title="Previous paragraph (↑)"><i data-i="arrow-left"></i></button>
+      <button id="repeat" title="Repeat sentence (Enter)"><i data-i="refresh-cw"></i></button>
+      <button id="nextParagraph" title="Next paragraph (↓)"><i data-i="arrow-right"></i></button>
+      <button id="follow"><i data-i="audio-lines"></i>Follow voice</button>
+      <button id="nextPage" title="Next page"><i data-i="chevron-right"></i></button>
+    </div>
   </section>
   <section id="cinema" hidden aria-label="Now playing">
     <div class="landscape" id="panorama" aria-hidden="true"></div>
@@ -79,9 +88,13 @@
 <footer><div class="wrap dock">
   <div class="current">
     <button id="jump" title="Show current book"><span class="cover" id="small"></span></button>
-    <button id="chapters" title="Chapters"><b id="mini"></b><span id="chapter"></span></button>
+    <button id="chapters" title="Chapters"><b id="mini"></b><span id="chapter"></span><span id="progressText"></span></button>
     <button id="mark" title="Save bookmark"><i data-i="bookmark"></i></button>
+    <button id="return" title="Return to previous position" hidden><i data-i="rotate-ccw"></i></button>
+    <button id="pinWindow" title="Keep on top" hidden><i data-i="monitor"></i></button>
+    <button id="restore" title="Return to library" hidden><i data-i="maximize-2"></i></button>
   </div>
+  <p id="miniSentence" hidden></p>
   <div class="transport">
     <div class="buttons">
       <button id="previous" title="Previous chapter"><i data-i="skip-back"></i></button>
@@ -90,7 +103,11 @@
       <button id="forward" class="skip" title="Forward about 15 seconds"><i data-i="rotate-cw"></i><span>15</span></button>
       <button id="next" title="Next chapter"><i data-i="skip-forward"></i></button>
     </div>
-    <div class="timeline" title="Estimated listening time"><span id="elapsed">0:00</span><input type="range" id="seek" min="0" max="10000" value="0" aria-label="Reading position"><span id="duration">0:00</span></div>
+    <div class="timeline">
+      <button id="scope" title="Switch between chapter and book">Book</button>
+      <span id="elapsed">0:00</span><input type="range" id="seek" min="0" max="10000" value="0" aria-label="Reading position"><span id="duration">0:00</span>
+      <div id="hint" hidden></div>
+    </div>
   </div>
   <div class="tools">
     <button id="voiceButton" title="Voice and speed"><i data-i="mic"></i><span id="rateLabel">Normal</span></button>
@@ -98,6 +115,7 @@
     <button id="mute" title="Mute"><i data-i="volume-2"></i></button>
     <input type="range" id="volume" min="0" max="100" value="100" aria-label="Voice volume">
     <button id="stop" title="Stop reading" disabled><i data-i="square"></i></button>
+    <button id="compact" title="Mini player" hidden><i data-i="minimize-2"></i></button>
     <button id="expand" title="Full-screen player"><i data-i="expand"></i></button>
   </div>
 </div></footer>
@@ -111,11 +129,30 @@
   <p class="subtle">A private copy stays on this PC. Your original is unchanged.</p>
   <button class="primary" id="saveBook"><i data-i="plus"></i>Add to library</button>
  </form>
+ <form id="edit" hidden>
+   <label>Book title<input id="editTitle" required maxlength="120"></label>
+   <label>Author<input id="editAuthor" maxlength="100" placeholder="My text"></label>
+   <div class="design"><div class="cover" id="sampleCover"></div><div>
+     <label>Cover style<select id="design"><option value="0">Classic</option><option value="1">Arch</option><option value="2">Modern</option></select></label>
+     <label>Palette<select id="palette"><option value="0">Burgundy</option><option value="1">Forest</option><option value="2">Iris</option><option value="3">Atlantic</option><option value="4">Terracotta</option></select></label>
+   </div></div>
+   <label>Custom cover<input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp"></label>
+   <button type="button" id="clearImage">Use typographic cover</button>
+   <button class="primary">Save book</button>
+ </form>
+ <form id="editMark" hidden>
+   <p class="subtle" id="markContext"></p>
+   <label>Bookmark name<input id="markName" maxlength="80"></label>
+   <label>Note<textarea id="markNote" rows="4" maxlength="600"></textarea></label>
+   <button class="primary">Save bookmark</button>
+ </form>
  <div id="options" hidden>
    <label>Windows voice<select id="voice"><option value="">System default</option></select></label>
    <label>Speaking rate<select id="rate"><option value="-4">Much slower</option><option value="-2">Slower</option><option value="0">Normal</option><option value="2">Faster</option><option value="4">Much faster</option></select></label>
    <label>Volume<input type="range" min="0" max="100" id="vol" aria-label="Speech volume"></label>
    <label>Text per passage<select id="chunk"><option value="120">Short</option><option value="250">Medium</option><option value="400">Long</option></select></label>
+   <p class="subtle">Voice and speed are saved for this book.</p>
+   <button id="testVoice"><i data-i="headphones"></i>Preview voice</button>
    <button class="primary" id="apply">Apply</button>
  </div>
  <div id="readingPrefs" hidden>
@@ -126,11 +163,15 @@
    <label>Typeface<select id="face"><option value="serif">Newsreader</option><option value="sans">Manrope</option><option value="classic">Georgia</option></select></label>
    <label>Line spacing<select id="leading"><option value="1.45">Compact</option><option value="1.7">Comfortable</option><option value="2">Spacious</option></select></label>
    <label>Text width<select id="measure"><option value="560">Narrow</option><option value="700">Standard</option><option value="850">Wide</option></select></label>
+   <label>Focus<select id="focusLines"><option value="0">Full page</option><option value="1">One sentence</option><option value="3">Three sentences</option><option value="5">Five sentences</option></select></label>
+   <p class="subtle" id="shortcuts">Use ← and → for sentences, ↑ and ↓ for paragraphs, Enter to repeat and Space to play or pause.</p>
  </div>
  <div id="settings" hidden>
    <label>Appearance<select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Match Windows</option></select></label>
    <button id="speaking"><i data-i="mic"></i>Voice settings</button>
    <button id="sleepSetting"><i data-i="moon"></i>Sleep timer</button>
+   <label class="check"><input type="checkbox" id="recap">Repeat the previous sentence after 30 minutes away</label>
+   <label class="check" id="sentenceSetting" hidden><input type="checkbox" id="showSentence">Show current sentence in mini player</label>
    <button id="remove" hidden><i data-i="trash-2"></i>Remove this book</button>
    <button id="about"><i data-i="info"></i>About Folio</button>
  </div>

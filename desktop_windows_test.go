@@ -16,8 +16,9 @@ type testWindow struct {
 	hwnd uintptr
 }
 
-func (w testWindow) Window() unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&w.hwnd)) }
-func (w testWindow) Dispatch(f func())      { f() }
+func (w testWindow) Window() unsafe.Pointer         { return *(*unsafe.Pointer)(unsafe.Pointer(&w.hwnd)) }
+func (w testWindow) Dispatch(f func())              { f() }
+func (w testWindow) SetSize(int, int, webview.Hint) {}
 
 func TestDesktopFullscreenRestoresWindow(t *testing.T) {
 	runtime.LockOSThread()
@@ -52,5 +53,22 @@ func TestDesktopFullscreenRestoresWindow(t *testing.T) {
 	toggle(false)
 	if bounds() != start || style() != initial {
 		t.Fatalf("restore: %+v, style=%x", bounds(), style())
+	}
+	mini := desktopMini(testWindow{hwnd: hwnd})
+	topmost := func() bool {
+		ex, _, _ := user.NewProc("GetWindowLongPtrW").Call(hwnd, ^uintptr(19))
+		return ex&8 != 0
+	}
+	mini(true, true)
+	if !topmost() || bounds() == start {
+		t.Fatalf("mini player: %+v, topmost=%t", bounds(), topmost())
+	}
+	mini(true, false)
+	if topmost() {
+		t.Fatal("mini player remained pinned")
+	}
+	mini(false, false)
+	if bounds() != start || topmost() {
+		t.Fatalf("mini restore: %+v", bounds())
 	}
 }
