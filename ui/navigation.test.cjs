@@ -49,3 +49,36 @@ test("a long word never cuts a multibyte character or a surrogate pair",()=>{
   assert.equal(book.word(701),700);
   assert.equal(book.excerpt(0,3),"📚📚📚…");
 });
+
+test("sentences follow the rules shared with speech",()=>{
+  for(const {text,sentences} of require("../testdata/sentences.json")){
+    const book=map(text), found=book.sentences(0,book.bytes.length);
+    assert.equal(found.map(s=>s.segment).join(""),text);
+    assert.deepEqual(found.map(s=>s.segment.trim()).filter(Boolean),sentences);
+  }
+});
+
+test("a step forward passes the whole sentence after an abbreviation",()=>{
+  const first="“My dear Mr. Bennet,” said his lady. ";
+  const book=map(first+"Mr. Bennet replied that he had not. “But it is,” returned she.");
+  assert.equal(book.sentence(0,1),encode(first).length);
+  assert.match(book.excerpt(book.sentence(0,2)),/^“But it is/);
+});
+
+test("chapter headings in words, numbers and three languages",()=>{
+  const titles=text=>TextMap.findHeadings(text).map(h=>h.title);
+  assert.deepEqual(titles("Chapter One\n\nText.\n\nCHAPTER TWENTY-ONE: The End\n\nText."),["Chapter One","Chapter TWENTY-ONE · The End"]);
+  assert.deepEqual(titles("CHAPTER I.\n\nText.\n\n   Chapter 2. Loomings\r\n\r\nText."),["Chapter I","Chapter 2 · Loomings"]);
+  assert.deepEqual(titles("Розділ перший\n\nТекст.\n\nРозділ двадцять п’ятий\n\nТекст.\n\nЕпілог\n\nТекст."),["Розділ перший","Розділ двадцять п’ятий","Епілог"]);
+  assert.deepEqual(titles("Глава первая\n\nТекст.\n\nЧасть 2. Дорога\n\nТекст."),["Глава первая","Часть 2. Дорога"]);
+  assert.deepEqual(titles("# Intro\n\nText.\n\n## Next\n\nText."),["Intro","Next"]);
+});
+
+test("ordinary sentences and contents pages are not chapters",()=>{
+  const titles=text=>TextMap.findHeadings(text).map(h=>h.title);
+  assert.deepEqual(titles("Part 2 of the plan was simple, he said.\nPart one was over.\nЧастина перша закінчилася.\nPart I went home."),[]);
+  const contents="Contents\nPart One\nChapter 1\nChapter 2 .... 7\n\n", body="Part One\n\nChapter 1\n\nText.\n\nChapter 2\n\nText.";
+  const found=TextMap.findHeadings(contents+body);
+  assert.deepEqual(found.map(h=>h.title),["Part One","Chapter 1","Chapter 2"]);
+  assert.equal(found[0].index,contents.length);
+});

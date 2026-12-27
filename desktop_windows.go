@@ -19,6 +19,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const desktopTitle = "Folio  |  Audiobook TTS Reader"
+
 func init() { desktopLauncher = runDesktop }
 
 func showProblem(message string) int {
@@ -33,6 +35,11 @@ func runDesktop() int {
 	if err := windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32); err != nil {
 		return showProblem("Windows could not initialize Folio.")
 	}
+	release, running := claimDesktop(`Local\Folio.AudiobookTTSReader`, showRunningFolio, 15*time.Second)
+	if running {
+		return 0
+	}
+	defer release()
 	if v, err := webviewloader.GetInstalledVersion(); err != nil || v == "" {
 		return showProblem("Install Microsoft Edge WebView2 Runtime, then reopen Folio.")
 	}
@@ -68,7 +75,7 @@ func runDesktop() int {
 	height, _, _ := metrics.Call(1)
 	window := webview.NewWithOptions(webview.WebViewOptions{
 		AutoFocus: true, DataPath: filepath.Join(root, "tts-reader", "webview"),
-		WindowOptions: webview.WindowOptions{Title: "Folio  |  Audiobook TTS Reader", Width: min(1360, uint(width)*95/100), Height: min(936, uint(height)*90/100), Center: true, IconId: 1},
+		WindowOptions: webview.WindowOptions{Title: desktopTitle, Width: min(1360, uint(width)*95/100), Height: min(936, uint(height)*90/100), Center: true, IconId: 1},
 	})
 	if window == nil {
 		return showProblem("Could not open the reader window.")
@@ -98,6 +105,51 @@ func runDesktop() int {
 		return showProblem("Folio could not close cleanly. Check your last saved position when you reopen the book.")
 	}
 	return 0
+}
+
+// Друге вікно читало б ту саму бібліотеку з іншого процесу, тому показуємо вже
+// відкрите. Якщо вікна ще або вже немає (запуск чи закриття), чекаємо; після
+// wait усе одно відкриваємо Folio, щоб завислий процес не заблокував запуск.
+func claimDesktop(name string, show func() bool, wait time.Duration) (release func(), running bool) {
+	id, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return func() {}, false
+	}
+	for deadline := time.Now().Add(wait); ; time.Sleep(200 * time.Millisecond) {
+		mutex, err := windows.CreateMutex(nil, false, id)
+		if err == nil {
+			return func() { _ = windows.CloseHandle(mutex) }, false
+		}
+		if mutex != 0 {
+			_ = windows.CloseHandle(mutex)
+		}
+		if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+			return func() {}, false
+		}
+		if show() {
+			return func() {}, true
+		}
+		if time.Now().After(deadline) {
+			return func() {}, false
+		}
+	}
+}
+
+func showRunningFolio() bool {
+	title, err := windows.UTF16PtrFromString(desktopTitle)
+	if err != nil {
+		return false
+	}
+	user := windows.NewLazySystemDLL("user32.dll")
+	hwnd, _, _ := user.NewProc("FindWindowW").Call(0, uintptr(unsafe.Pointer(title)))
+	if hwnd == 0 {
+		return false
+	}
+	if minimized, _, _ := user.NewProc("IsIconic").Call(hwnd); minimized != 0 {
+		user.NewProc("ShowWindow").Call(hwnd, 9) // SW_RESTORE
+	}
+	user.NewProc("SetForegroundWindow").Call(hwnd)
+	return true
 }
 
 // Використовуємо той самий WebView, щоб у мініплеєра не було другої

@@ -1,5 +1,61 @@
 "use strict";
 
+// Intl.Segmenter knows punctuation, but not that "Mr." needs a name after it or
+// that a text file may wrap its lines. internal/chunk/sentence.go applies the
+// same rules to speech; testdata/sentences.json keeps the two in step.
+const shortTitle=/(?:^|[^\p{L}\p{N}])(?:Mr|Mrs|Ms|Mme|Mlle|Messrs|Dr|Prof|Capt|Col|Gen|Lt|Maj|Sgt|Cpl|Rev|Hon|St|Mt|Gov|Sen)\.$/u;
+const shortWord=/(?:^|[^\p{L}\p{N}])(?<!\d\s?)(?:п|пп|ім|им|вул|ул|просп|пл|проф|акад|доц|св|гр|тов|м|г|див|рис|табл)\.$/iu;
+const initial=/(?:^|[^\p{L}\p{N}])(?![IЯ]\.)\p{Lu}\.$/u;
+const numberSign=/(?:^|[^\p{L}\p{N}])(?:No|Nos|№)\.$/u;
+const sentenceStop=/[.!?…]["”’»')\]]*$/u;
+const wrappedLine=45;
+function sentenceContinues(text,next){
+  const body=text.trimEnd(), breaks=(text.slice(body.length).match(/\n/g)||[]).length;
+  if(!body||!next.trim()||breaks>1)return false;
+  if(shortTitle.test(body))return true;
+  const lower=/^[\s—–-]*\p{Ll}/u.test(next);
+  const line=body.length-body.lastIndexOf("\n")-1;
+  if(breaks&&!lower&&(line<wrappedLine||line>100))return false;
+  if(lower||shortWord.test(body)||initial.test(body)||numberSign.test(body)&&/^\s*\d/.test(next))return true;
+  return breaks===1&&!sentenceStop.test(body);
+}
+
+const ordinals="one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))?|"+
+  "(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last)|"+
+  // Ukrainian and Russian ordinals, one or two words: перший, двадцять друга, двадцать первая.
+  "(?:(?:двадцять|тридцять|сорок|п[’'ʼ]ятдесят|двадцать|тридцать|пятьдесят) )?(?:перш|друг|трет|четверт|п[’'ʼ]ят|шост|сьом|восьм|дев[’'ʼ]ят|десят|(?:оди|два|три|чотир|п[’'ʼ]ят|шіст|сім|вісім|дев[’'ʼ]ят)надцят|двадцят|тридцят|"+
+  "перв|втор|четвёрт|пят|шест|седьм|девят|(?:оди|две|три|четыр|пят|шест|сем|восем|девят)надцат|двадцат|тридцат)(?:ий|ій|а|я|ый|ой|ая|ья)|остання|останній|последняя";
+const headingLine=new RegExp("^[ \\t]*(?:(?:chapter|part|book|розділ|частина|глава|часть|книга)[ \\t]+(?:\\d+|[IVXLCDM]+|"+ordinals+")(?![\\p{L}\\p{N}’'ʼ]).*"+
+  "|(?:prologue|epilogue|пролог|епілог|эпилог)[ \\t]*[.:]?[ \\t]*|#{1,3}[ \\t]+.+)$","gimu");
+const headingNumber=new RegExp("^(\\S+)[ \\t]+(\\d+|[IVXLCDM]+|"+ordinals+")(?![\\p{L}\\p{N}’'ʼ])(.*)$","iu");
+
+// Chapter headings as {index,title}. "Part 2 of the plan was simple" is a
+// sentence, and entries of a contents page give way to the chapters themselves.
+function findHeadings(text){
+  const found=[];
+  for(const m of text.matchAll(headingLine)){
+    const line=m[0].trim(), index=m.index+m[0].length-m[0].trimStart().length, end=m.index+m[0].length;
+    let title=line.replace(/^#+\s*/,""), id=title.toLowerCase();
+    const parts=line.startsWith("#")?null:line.match(headingNumber);
+    if(parts){
+      const rest=parts[3];
+      if(rest.trim()&&!/^\s*[.:;,)\]—–-]/u.test(rest)&&!/^\s+["“«'‘(]?[\p{Lu}\p{N}]/u.test(rest))continue;
+      if(line.length>160)continue;
+      id=(parts[1]+" "+parts[2]).toLowerCase();
+      if(/^chapter$/i.test(parts[1])){
+        const name=rest.replace(/^[\s.:—–-]+/u,"");
+        title="Chapter "+parts[2]+(name?" · "+name:"");
+      }
+    }
+    found.push({index,end,title:title.slice(0,116),id});
+  }
+  const last=new Map(found.map((h,i)=>[h.id,i]));
+  return found.filter((h,i)=>{
+    const next=found[i+1];
+    return !(next&&last.get(h.id)>i&&!text.slice(h.end,next.index).trim());
+  }).map(({index,title})=>({index,title}));
+}
+
 // Positions in the API are UTF-8 bytes. Keep a sparse time map, and only
 // segment sentences around the cursor, even for a 16 MiB import.
 class TextMap {
@@ -59,10 +115,14 @@ class TextMap {
     return letters.length>length?letters.slice(0,length).join("").trimEnd()+"…":text;
   }
   sentences(start,end){
-    const result=[];
+    const result=[], parts=[];
     let at=start;
     const text=this.decoder.decode(this.bytes.subarray(start,end));
     for(const {segment} of this.segmenter.segment(text)){
+      if(parts.length&&sentenceContinues(parts.at(-1),segment))parts.push(parts.pop()+segment);
+      else parts.push(segment);
+    }
+    for(const segment of parts){
       const from=at;
       at+=this.encoder.encode(segment).length;
       const word=from+this.encoder.encode(segment.match(/^\s*/u)[0]).length;
@@ -95,4 +155,4 @@ class TextMap {
   }
 }
 
-if(typeof module!=="undefined")module.exports=TextMap;
+if(typeof module!=="undefined")module.exports=Object.assign(TextMap,{findHeadings,sentenceContinues});

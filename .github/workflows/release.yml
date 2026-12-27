@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Test reader interface
+        run: node --test ui/navigation.test.cjs ui/settings.test.cjs
+
       - name: Check formatting
         shell: pwsh
         run: |

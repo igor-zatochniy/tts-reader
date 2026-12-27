@@ -21,6 +21,9 @@ let books = [], selected, data, chapters = [], page = "all", state = "stopped", 
 let connected = false, source, dragging = false, spoken = 0, preview = null, filter = "all", ready = false;
 let pageStart = 0, following = true, timerEnd = 0, noticeTimeout, lastVolume = 90;
 let pendingWrite = Promise.resolve();
+// The settings file as last read or written here. A null tag means it has to be
+// read again before anything is saved over it.
+let syncedPrefs = null, prefsTag = null, repairPrefs = false;
 let textMap, returnByte=null, skipBatch=null, dragRange=null, warming=false, compact=false;
 let defaultSpeech, voiceNames, sampleRequest, lastSample, measuredSpeed=0;
 const bindings=["#80354b","#21554e","#51406d","#284e74","#8c422e"];
@@ -34,7 +37,7 @@ const mediaSession=desktop?null:navigator.mediaSession;
 const rates = {"-4":"Slowest","-2":"Slower","0":"Normal","2":"Faster","4":"Fastest"};
 const problems = {
   api_token_required:"Session expired. Reopen Folio or use the link from the running server.",
-  book_modified:"The text has changed. Import the new version to continue.",
+  book_modified:"This copy of the text is damaged. Add the book again, or remove it in Settings.",
   progress_in_use:"This book is playing in another session. Stop it there first.",
   progress_book_mismatch:"The saved place belongs to a different text. It has not been changed.",
   progress_format_unsupported:"The saved data could not be read. It has not been changed.",
@@ -88,14 +91,60 @@ async function api(path,method="GET",payload,signal) {
   if(!res.ok) throw Error(problems[result.code] || result.error || "The reader is unavailable.");
   return result;
 }
-function persist() {
-  if(!ready)return;
+function ownPrefs() {
   const snapshot=structuredClone(prefs);
   // Global defaults come from the pre-upgrade settings. Active choices live
   // in profiles and must never become the next book's defaults.
   Object.assign(snapshot,defaultSpeech);
   delete snapshot.defaultSpeech;
-  pendingWrite=pendingWrite.then(()=>api("/library/preferences","PUT",snapshot)).catch(report);
+  return snapshot;
+}
+async function readPrefs() {
+  const res=await fetch("/library/preferences",{headers:{"X-TTS-Token":apiToken},cache:"no-store",redirect:"error"});
+  if(!res.ok)throw Error("Your bookmarks and settings could not be read.");
+  const value=await res.json();
+  return {value,tag:res.headers.get("ETag")||"",recovered:res.headers.get("X-Folio-Recovered")};
+}
+// Returns false when the file on disk is not the version this window has seen.
+async function writePrefs(value) {
+  const headers={"X-TTS-Token":apiToken,"Content-Type":"application/json"};
+  if(prefsTag)headers["If-Match"]=prefsTag;
+  const res=await fetch("/library/preferences",{method:"PUT",headers,body:JSON.stringify(value),cache:"no-store",redirect:"error"});
+  if(res.status===412)return false;
+  if(!res.ok)throw Error("Your latest changes could not be saved. Folio will try again with the next change.");
+  prefsTag=res.headers.get("ETag");
+  return true;
+}
+async function savePrefs() {
+  for(let attempt=0;attempt<5;attempt++){
+    if(prefsTag===null)await adoptPrefs();
+    const next=ownPrefs();
+    if(!repairPrefs&&equalValues(next,syncedPrefs))return;
+    if(await writePrefs(next)){syncedPrefs=next;repairPrefs=false;return;}
+    prefsTag=null;
+  }
+  throw Error("Your latest changes could not be saved. Close other Folio windows and try again.");
+}
+async function adoptPrefs() {
+  const latest=await readPrefs(), theirs=cleanPrefs(latest.value);
+  const merged=mergeSettings(syncedPrefs,ownPrefs(),theirs);
+  // Buttons on the shelf hold bookmark objects, so keep their identity.
+  const marks=merged.marks.map(m=>{
+    const own=prefs.marks.find(v=>v.key===m.key&&v.byte===m.byte);
+    return own?Object.assign(own,m):m;
+  });
+  defaultSpeech={voice:merged.voice,rate:merged.rate};
+  Object.assign(prefs,merged,{marks,voice:prefs.voice,rate:prefs.rate});
+  syncedPrefs=theirs;
+  prefsTag=latest.tag;
+  repairPrefs=!!latest.recovered;
+  $("theme").value=prefs.theme;$("sort").value=prefs.sort;
+  theme();
+  if(selected){shelf();render();if(!$("reader").hidden)applyPaper();}
+}
+function persist() {
+  if(!ready)return;
+  pendingWrite=pendingWrite.then(savePrefs).catch(report);
   return pendingWrite;
 }
 async function command(fn) {
@@ -198,8 +247,10 @@ function bookButton(b,mark) {
   }
   button.onclick=()=>command(async()=>{
     if(!mark && (active()||selected===b)) {spotlight(b);return;}
-    if(selected!==b) await openBook(b);
-    else spotlight(b);
+    if(selected!==b){
+      // Keep a copy that cannot be opened on screen, so Settings can remove it.
+      try{await openBook(b);}catch(e){showReader(false);spotlight(b);throw e;}
+    }else spotlight(b);
     if(mark) await seek(mark.byte,undefined,true);
     showReader(false);
     window.scrollTo({top:0,behavior:"instant"});
@@ -254,14 +305,12 @@ function chapterIndex(at=pos()) {
 }
 function indexText(text) {
   chapters=[];
-  const headings=/^(?:(?:chapter|part|розділ|частина|глава|часть)[ \t]+(?:[IVXLCDM]+|\d+)\b.*|#{1,3}[ \t]+.+)$/gimu;
   let previous=0,offset=0;
-  for(const m of text.matchAll(headings)){
-    offset+=encoder.encode(text.slice(previous,m.index)).length;
-    previous=m.index;
-    if(!chapters.length && offset>0 && text.slice(0,m.index).trim())chapters.push({byte:0,title:"Opening"});
-    const heading=m[0].slice(0,116).replace(/^#+\s*/,"").replace(/^chapter\s+([0-9ivxlcdm]+)\.?\s*/i,(_,n)=>"Chapter "+n+" · ").replace(/ · $/,"");
-    chapters.push({byte:offset,title:heading});
+  for(const {index,title} of findHeadings(text)){
+    offset+=encoder.encode(text.slice(previous,index)).length;
+    previous=index;
+    if(!chapters.length && offset>0 && text.slice(0,index).trim())chapters.push({byte:0,title:"Opening"});
+    chapters.push({byte:offset,title});
     if(chapters.length===1500)break;
   }
   if(!chapters.length) chapters.push({byte:0,title:"Full text"});
@@ -568,6 +617,7 @@ $("fav").onclick=()=>{
 function refreshMarks(){persist();shelf();render();}
 function removeMark(mark){
   const i=prefs.marks.indexOf(mark);
+  if(i<0){shelf();return;}
   prefs.marks.splice(i,1);refreshMarks();
   notice("Bookmark removed",false,()=>{
     if(prefs.marks.length>=100||prefs.marks.some(m=>m.key===mark.key&&m.byte===mark.byte))return;
@@ -1074,13 +1124,8 @@ function subscribe(){
     });
   }
 }
-async function init(){
-  $("upload").disabled=true;
-  if(!apiToken)throw Error(problems.api_token_required);
-  let saved={};
-  try{saved=await api("/library/preferences");}
-  catch(e){notice("Could not restore preferences. Using defaults.");}
-  prefs={...defaults,...saved};
+function cleanPrefs(saved){
+  const prefs={...structuredClone(defaults),...saved};
   for(const key of ["recent","favorites","marks","finished"])if(!Array.isArray(prefs[key]))prefs[key]=[];
   if(!prefs.profiles||typeof prefs.profiles!=="object"||Array.isArray(prefs.profiles))prefs.profiles={};
   prefs.marks=prefs.marks.filter(m=>m&&typeof m.key==="string"&&Number.isSafeInteger(m.byte)&&m.byte>=0);
@@ -1090,10 +1135,30 @@ async function init(){
   if(![120,250,400].includes(prefs.chunk))prefs.chunk=250;
   if(!Object.hasOwn(rates,prefs.rate))prefs.rate=0;
   if(!Number.isInteger(prefs.volume)||prefs.volume<0||prefs.volume>100)prefs.volume=100;
+  if(typeof prefs.voice!=="string")prefs.voice="";
+  return prefs;
+}
+async function init(){
+  $("upload").disabled=true;
+  if(!apiToken)throw Error(problems.api_token_required);
+  // Antivirus software can hold the file for a moment. If it stays unreadable,
+  // start with defaults and leave it alone until savePrefs manages to read it.
+  let first=null;
+  for(let attempt=0;!first&&attempt<4;attempt++){
+    if(attempt)await new Promise(done=>setTimeout(done,250));
+    first=await readPrefs().catch(()=>null);
+  }
+  prefs=cleanPrefs(first?.value);
+  syncedPrefs=structuredClone(prefs);
+  prefsTag=first?first.tag:null;
+  repairPrefs=!!first?.recovered;
+  if(!first)notice("Your bookmarks and settings could not be read. The saved file has not been changed.",true);
+  else if(first.recovered)notice(first.recovered==="backup"?"The settings file was damaged. Folio restored the previous copy.":
+    "The settings file was damaged and could not be restored. Folio will keep a copy of it.",true);
   $("theme").value=prefs.theme;
   $("sort").value=prefs.sort;
   theme();
-  defaultSpeech={voice:typeof prefs.voice==="string"?prefs.voice:"",rate:prefs.rate};
+  defaultSpeech={voice:prefs.voice,rate:prefs.rate};
   const last=prefs.recent[0]||prefs.selected;
   try{await loadBooks(last);}catch(e){
     const items=await api("/library/books");
@@ -1103,6 +1168,7 @@ async function init(){
     notice("Could not restore the last book. Your saved place was left unchanged.");
   }
   ready=true;
+  if(repairPrefs)persist();
   $("upload").disabled=false;
   subscribe();
   loadVoices().catch(()=>notice("Voice list unavailable. Using the Windows default."));

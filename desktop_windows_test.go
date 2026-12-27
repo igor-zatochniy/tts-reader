@@ -5,6 +5,7 @@ package main
 import (
 	"runtime"
 	"testing"
+	"time"
 	"unsafe"
 
 	webview "github.com/jchv/go-webview2"
@@ -71,4 +72,32 @@ func TestDesktopFullscreenRestoresWindow(t *testing.T) {
 	if bounds() != start || topmost() {
 		t.Fatalf("mini restore: %+v", bounds())
 	}
+}
+
+func TestSecondFolioShowsTheFirst(t *testing.T) {
+	const name = `Local\Folio.Test`
+	release, running := claimDesktop(name, func() bool { t.Fatal("no other window yet"); return false }, 0)
+	if running {
+		t.Fatal("the first window was refused")
+	}
+	shown := 0
+	if _, running := claimDesktop(name, func() bool { shown++; return true }, time.Minute); !running || shown != 1 {
+		t.Fatalf("second window: running=%t, shown=%d", running, shown)
+	}
+	// A process without a window must not block the start forever.
+	if _, running := claimDesktop(name, func() bool { return false }, 0); running {
+		t.Fatal("a hung process blocked the start")
+	}
+	// The first window closes while the second one is waiting.
+	calls := 0
+	last, running := claimDesktop(name, func() bool {
+		if calls++; calls == 2 {
+			release()
+		}
+		return false
+	}, time.Minute)
+	if running || calls != 2 {
+		t.Fatalf("after closing: running=%t, calls=%d", running, calls)
+	}
+	last()
 }

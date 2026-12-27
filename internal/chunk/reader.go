@@ -94,7 +94,11 @@ func (r *StreamingReader) Next() (Chunk, error) {
 		return Chunk{}, io.EOF
 	}
 
-	cut := smartChunkCut(items)
+	next := r.peek() // Може виявити кінець книги й оновити eof.
+	cut := len(items)
+	if !r.eof {
+		cut = passage{items: items, next: next}.cut()
+	}
 	if cut < len(items) {
 		r.pending = append(r.pending[:0], items[cut:]...)
 		r.pendingI = 0
@@ -120,31 +124,17 @@ func readChunkRune(reader *bufio.Reader, startByte int64) (chunkRune, error) {
 	return chunkRune{value: value, size: size, startByte: startByte}, nil
 }
 
-func smartChunkCut(items []chunkRune) int {
-	if len(items) <= 1 {
-		return len(items)
+// peek читає кілька наступних символів, не просуваючи позицію книги. Буфер pending
+// завжди коротший за фрагмент, тож на цей момент він уже вичерпаний.
+func (r *StreamingReader) peek() []rune {
+	if r.eof {
+		return nil
 	}
-
-	minCut := len(items) / 2
-	if minCut < 1 {
-		minCut = 1
+	data, err := r.reader.Peek(lookahead * utf8.UTFMax)
+	if errors.Is(err, io.EOF) && len(data) == 0 {
+		r.eof = true
 	}
-
-	for i := len(items) - 1; i >= minCut; i-- {
-		if isSentenceBoundary(items[i].value) {
-			return i + 1
-		}
-	}
-	for i := len(items) - 1; i >= minCut; i-- {
-		if items[i].value == ' ' {
-			return i + 1
-		}
-	}
-	return len(items)
-}
-
-func isSentenceBoundary(value rune) bool {
-	return value == '.' || value == '!' || value == '?' || value == '\n'
+	return []rune(string(data))
 }
 
 func chunkRunesToString(items []chunkRune) string {

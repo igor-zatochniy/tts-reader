@@ -66,8 +66,15 @@ func TestLibraryCopiesAreBoundToContent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertErrorCode(t, performJSON(t, routes, "DELETE", endpoint, nil), 409, "book_modified")
-	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+	assertErrorCode(t, performJSON(t, routes, "POST", "/library/open?key="+item.Key, nil), 409, "book_modified")
+	// Пошкоджену копію можна відновити з оригіналу або видалити.
+	if rec := performRawJSON(t, routes, "POST", "/library/import?title=test", text); rec.Code != 201 {
+		t.Fatalf("копію не відновлено: %d", rec.Code)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != text {
+		t.Fatalf("вміст не відновлено: %q, %v", data, err)
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if rec := performJSON(t, routes, "DELETE", endpoint, nil); rec.Code != 204 {
@@ -75,6 +82,21 @@ func TestLibraryCopiesAreBoundToContent(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("копія залишилася на диску")
+	}
+}
+
+func TestDamagedClassicIsRestored(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	path := api.shelf.path(order[0])
+	if err := os.WriteFile(path, []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := performJSON(t, api.Routes(), "POST", "/library/open?key="+order[0], nil); rec.Code != 200 {
+		t.Fatalf("вбудовану книгу не відновлено: %d", rec.Code)
+	}
+	if data, err := os.ReadFile(path); err != nil || digest(data) != order[0] {
+		t.Fatalf("копія досі пошкоджена: %v", err)
 	}
 }
 

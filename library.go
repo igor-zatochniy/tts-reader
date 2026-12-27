@@ -87,11 +87,18 @@ func (l *library) importText(title string, data []byte) (edition, error) {
 
 func (l *library) materialize(item edition, data []byte) error {
 	path := l.path(item.Key)
-	if _, err := os.Lstat(path); err == nil {
-		_, err = l.content(item.Key)
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	}
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return book.ErrNotReadable
+		}
+		// Пошкоджену копію замінюємо: data вже збігається з ключем.
+		if _, err := l.content(item.Key); err == nil {
+			return nil
+		}
 	}
 	return progress.WriteFileReplace(path, data, 0600)
 }
@@ -279,11 +286,12 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer lease.Close()
-		if _, err := l.content(key); err != nil {
-			writeAPIError(w, err)
+		// Вміст не перевіряємо: пошкоджену копію теж треба вміти видалити.
+		if info, err := os.Lstat(l.path(key)); err == nil && !info.Mode().IsRegular() {
+			writeAPIError(w, book.ErrNotReadable)
 			return
 		}
-		if err := os.Remove(l.path(key)); err != nil {
+		if err := os.Remove(l.path(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			writeAPIError(w, err)
 			return
 		}
@@ -362,30 +370,7 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/library/preferences" && (r.Method == "GET" || r.Method == "PUT"):
-		path := filepath.Join(l.dir, "preferences.json")
-		if r.Method == "GET" {
-			data, err := readLibraryFile(path)
-			if errors.Is(err, os.ErrNotExist) {
-				writeJSON(w, 200, struct{}{})
-				return
-			}
-			if err != nil || !json.Valid(data) {
-				writeAPIError(w, progress.ErrFormat)
-				return
-			}
-			writeJSON(w, 200, json.RawMessage(data))
-			return
-		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodySize))
-		if err != nil || !json.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-			writeAPIError(w, ErrInvalidJSON)
-			return
-		}
-		if err := progress.WriteFileReplace(path, data, 0600); err != nil {
-			writeAPIError(w, err)
-			return
-		}
-		w.WriteHeader(204)
+		l.preferences(w, r)
 	default:
 		http.NotFound(w, r)
 	}
