@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -76,4 +78,49 @@ func TestLiveWindowsVoice(t *testing.T) {
 	if err := engine.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Сценарій worker.ps1 без звуку: перевіряємо лише, як рахується час мовлення.
+func TestVoiceThatSkipsTheTextIsReported(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	voice := &sessionVoice{cfg: tts.Config{TTSTimeout: time.Minute}, request: make(chan speechCommand), done: make(chan struct{})}
+	lines := make(chan string)
+	stopped := make(chan error, 1)
+	go func() { stopped <- voice.control(ctx, cancel, io.Discard, lines) }()
+	// Повільний запуск голосу не можна зараховувати до мовлення.
+	time.Sleep(150 * time.Millisecond)
+	lines <- "ok"
+	say := func(text string, during func()) error {
+		req := speechCommand{line: "say ", text: text, result: make(chan error, 1)}
+		voice.request <- req
+		during()
+		lines <- "done"
+		return <-req.result
+	}
+	command := func(line string) {
+		req := speechCommand{line: line, result: make(chan error, 1)}
+		voice.request <- req
+		lines <- "ok"
+		<-req.result
+	}
+	passage := strings.Repeat("Перше речення. ", 2) // 24 літери: близько 1,6 с мовлення
+	if err := say(passage, func() {}); !errors.Is(err, tts.ErrSilent) {
+		t.Fatalf("skipped passage: %v", err)
+	}
+	if err := say(passage, func() { time.Sleep(600 * time.Millisecond) }); err != nil {
+		t.Fatalf("spoken passage: %v", err)
+	}
+	if err := say(passage, func() {
+		command("pause")
+		time.Sleep(600 * time.Millisecond)
+		command("resume")
+	}); !errors.Is(err, tts.ErrSilent) {
+		t.Fatalf("a pause was counted as speech: %v", err)
+	}
+	if err := say("Так.", func() {}); err != nil {
+		t.Fatalf("short passage: %v", err)
+	}
+	cancel()
+	<-stopped
 }

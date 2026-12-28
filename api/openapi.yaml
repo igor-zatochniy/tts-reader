@@ -453,7 +453,7 @@ components:
           minimum: 1
         error_code:
           type: string
-          enum: [internal_error, playback_stopping, book_modified]
+          enum: [internal_error, playback_stopping, book_modified, voice_silent]
         error:
           type: string
 

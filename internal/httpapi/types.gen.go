@@ -60,6 +60,7 @@ const (
 	PlaybackStateErrorCodeBookModified     PlaybackStateErrorCode = "book_modified"
 	PlaybackStateErrorCodeInternalError    PlaybackStateErrorCode = "internal_error"
 	PlaybackStateErrorCodePlaybackStopping PlaybackStateErrorCode = "playback_stopping"
+	PlaybackStateErrorCodeVoiceSilent      PlaybackStateErrorCode = "voice_silent"
 )
 
 // Valid indicates whether the value is a known member of the PlaybackStateErrorCode enum.
@@ -70,6 +71,8 @@ func (e PlaybackStateErrorCode) Valid() bool {
 	case PlaybackStateErrorCodeInternalError:
 		return true
 	case PlaybackStateErrorCodePlaybackStopping:
+		return true
+	case PlaybackStateErrorCodeVoiceSilent:
 		return true
 	default:
 		return false

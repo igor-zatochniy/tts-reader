@@ -34,6 +34,7 @@ type Engine interface {
 
 // LiveEngine зберігає голос між фрагментами. Зміщення слова у байтах UTF-8
 // призначене лише для підсвічування, а не для відновлення з диска.
+// ErrSilent від SpeakTracked не зупиняє рушій: рішення ухвалює менеджер.
 type LiveEngine interface {
 	Engine
 	SpeakTracked(context.Context, string, func(int)) error

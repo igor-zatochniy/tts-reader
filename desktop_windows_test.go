@@ -74,6 +74,30 @@ func TestDesktopFullscreenRestoresWindow(t *testing.T) {
 	}
 }
 
+// Після F5 панель просить звичайне вікно, хоча воно могло ним і бути.
+func TestReloadLeavesAnOrdinaryWindowAlone(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	user := windows.NewLazySystemDLL("user32.dll")
+	class, _ := windows.UTF16PtrFromString("STATIC")
+	hwnd, _, err := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), 0, 0xcf0000, 30, 25, 420, 510, 0, 0, 0, 0)
+	if hwnd == 0 {
+		t.Fatal(err)
+	}
+	defer user.NewProc("DestroyWindow").Call(hwnd)
+	state := func() (r windows.Rect, style uintptr) {
+		user.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
+		style, _, _ = user.NewProc("GetWindowLongPtrW").Call(hwnd, ^uintptr(15))
+		return r, style
+	}
+	bounds, style := state()
+	desktopFullscreen(testWindow{hwnd: hwnd})(false)
+	desktopMini(testWindow{hwnd: hwnd})(false, false)
+	if r, s := state(); r != bounds || s != style {
+		t.Fatalf("window changed: %+v, style=%x", r, s)
+	}
+}
+
 func TestSecondFolioShowsTheFirst(t *testing.T) {
 	const name = `Local\Folio.Test`
 	release, running := claimDesktop(name, func() bool { t.Fatal("no other window yet"); return false }, 0)

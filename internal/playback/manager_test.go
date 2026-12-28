@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/igor-zatochniy/tts-reader/internal/book"
 	"github.com/igor-zatochniy/tts-reader/internal/progress"
@@ -1531,5 +1532,60 @@ func TestTransientWordNeverReplacesSavedPosition(t *testing.T) {
 	}
 	if got, err := manager.progress.Load(b, b.Size); err != nil || got != 0 {
 		t.Fatalf("durable: %d %v", got, err)
+	}
+}
+
+// languageVoice читає лише латиницю, а решту мовчки пропускає, як голос Windows.
+type languageVoice struct{ trackedTestVoice }
+
+func (*languageVoice) SpeakTracked(ctx context.Context, text string, _ func(int)) error {
+	latin := strings.ContainsFunc(text, func(r rune) bool { return r < 128 && unicode.IsLetter(r) })
+	if !latin && tts.Silent(text, 0, 0) {
+		return tts.ErrSilent
+	}
+	return ctx.Err()
+}
+
+func TestSilentVoiceKeepsThePlace(t *testing.T) {
+	foreign := "Реве та стогне Дніпр широкий, сердитий вітер завива. "
+	english := "The voice reads this sentence without any trouble. "
+	for _, tc := range []struct {
+		name, text string
+		start      int
+		state      string
+		want       int
+		within     int // Перехід між мовами може потрапити всередину фрагмента.
+	}{
+		{name: "whole book", text: strings.Repeat(foreign, 200), start: 40 * len(foreign), state: Failed, want: 40 * len(foreign)},
+		{name: "short text", text: foreign, state: Failed},
+		{name: "one word", text: "Так.", state: Finished, want: len("Так.")},
+		{name: "quotation", text: strings.Repeat(english, 6) + "\n\n" + strings.Repeat(foreign, 12) + "\n\n" + strings.Repeat(english, 6), state: Finished, want: 12*len(english) + 12*len(foreign) + 4},
+		{name: "second half", text: strings.Repeat(english, 6) + "\n\n" + strings.Repeat(foreign, 200), state: Failed, want: 6*len(english) + 2, within: 2 * len(foreign)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(func(tts.Config) tts.Engine { return &languageVoice{} }, time.Second, NewEventBroker())
+			b := mustBook(t, writeTempBook(t, tc.text))
+			if _, err := m.SetPosition(b, int64(tc.start)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Start(b, StartRequest{BookID: b.ID}); err != nil {
+				t.Fatal(err)
+			}
+			var s PlaybackSnapshot
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if s = m.Snapshot(); s.State != Playing {
+					break
+				}
+			}
+			if at := int(s.CurrentByte); s.State != tc.state || at < tc.want || at > tc.want+tc.within {
+				t.Fatalf("отримав %s на %d, очікував %s на %d", s.State, s.CurrentByte, tc.state, tc.want)
+			}
+			if tc.state == Failed {
+				if s.ErrorCode != "voice_silent" {
+					t.Fatalf("error_code %q", s.ErrorCode)
+				}
+				assertSavedPosition(t, b.SaveFile, s.CurrentByte)
+			}
+		})
 	}
 }

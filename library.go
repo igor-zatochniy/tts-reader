@@ -340,7 +340,7 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 				writeAPIError(w, book.ErrModified)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"id": b.ID, "text": string(text), "position": item.Position})
+			writeJSON(w, 200, map[string]any{"id": b.ID, "text": string(text), "position": item.Position, "recovered": setAsideDamagedPlace(b)})
 			return
 		}
 		writeAPIError(w, book.ErrNotFound)
@@ -374,6 +374,25 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Пошкоджений файл позиції назавжди заблокував би Play: книгу з каталогу не можна
+// перевстановити, а його вміст уже не прочитати. Відкладаємо файл поруч, і панель
+// повертає місце з налаштувань. Новіший формат або чужу позицію не чіпаємо.
+func setAsideDamagedPlace(b book.Book) bool {
+	if _, err := os.Lstat(b.SaveFile); err != nil {
+		return false
+	}
+	lease, err := progress.AcquireLease(b.SaveFile)
+	if err != nil {
+		return false // Книга вже звучить, тобто файл прочитано.
+	}
+	defer lease.Close()
+	_, err = progress.JSONProgressStore{}.Load(b, b.Size)
+	if !errors.Is(err, progress.ErrDamaged) && !errors.Is(err, progress.ErrPositionOutside) && !errors.Is(err, progress.ErrPositionInside) {
+		return false
+	}
+	return os.Rename(b.SaveFile, strings.TrimSuffix(b.SaveFile, ".json")+".damaged.json") == nil
 }
 
 // Нотатки й цитати можуть перевищити 64 КіБ. Ліміт файлу прогресу не змінюємо.
@@ -478,7 +497,10 @@ func (api *LocalAPI) previewVoice(w http.ResponseWriter, r *http.Request) {
 	if live, ok := engine.(tts.LiveEngine); ok {
 		defer live.Close()
 	}
-	if err := engine.Speak(ctx, input.Sample); err != nil {
+	if err := engine.Speak(ctx, input.Sample); errors.Is(err, tts.ErrSilent) {
+		writeError(w, http.StatusUnprocessableEntity, "voice_silent", publicErrorMessageForCode("voice_silent"))
+		return
+	} else if err != nil {
 		writeError(w, 500, "preview_failed", "Could not play the sample with this voice.")
 		return
 	}

@@ -431,6 +431,8 @@ func publicErrorMessageForCode(code string) string {
 		return "playback is still stopping"
 	case "book_modified":
 		return "book file changed during playback"
+	case "voice_silent":
+		return "voice did not speak the text"
 	case "internal_error":
 		return "internal server error"
 	default:
@@ -456,6 +458,8 @@ func publicErrorMessageForError(err error) string {
 		return "progress belongs to a different book"
 	case errors.Is(err, progress.ErrFormat):
 		return "unsupported progress format"
+	case errors.Is(err, progress.ErrDamaged):
+		return "saved progress is damaged"
 	case errors.Is(err, progress.ErrInUse):
 		return "progress is already in use"
 	case errors.Is(err, book.ErrNotFound):
@@ -503,6 +507,7 @@ func statusForError(err error) int {
 		errors.Is(err, book.ErrModified),
 		errors.Is(err, progress.ErrBookMismatch),
 		errors.Is(err, progress.ErrFormat),
+		errors.Is(err, progress.ErrDamaged),
 		errors.Is(err, progress.ErrInUse),
 		errors.Is(err, playback.ErrNotPlaying),
 		errors.Is(err, playback.ErrNotPaused):
@@ -548,6 +553,8 @@ func codeForError(err error) string {
 		return "progress_book_mismatch"
 	case errors.Is(err, progress.ErrFormat):
 		return "progress_format_unsupported"
+	case errors.Is(err, progress.ErrDamaged):
+		return "progress_damaged"
 	case errors.Is(err, progress.ErrInUse):
 		return "progress_in_use"
 	case errors.Is(err, book.ErrNotFound):

@@ -41,6 +41,8 @@ const problems = {
   progress_in_use:"This book is playing in another session. Stop it there first.",
   progress_book_mismatch:"The saved place belongs to a different text. It has not been changed.",
   progress_format_unsupported:"The saved data could not be read. It has not been changed.",
+  progress_damaged:"The saved place is damaged. Reopen the book to continue.",
+  voice_silent:"This voice cannot read this text. Choose or install a voice for the language of the book.",
   book_not_utf8:"Choose non-empty plain text saved as UTF-8.",
   internal_error:"Could not complete this action. Check your Windows voice and local storage."
 };
@@ -64,16 +66,16 @@ function element(tag,cls,text) {
   el.textContent=text||"";
   return el;
 }
-function notice(message,persist=false,undo) {
+function notice(message,persist=false,action,label="Undo") {
   clearTimeout(noticeTimeout);
   $("toast").textContent=message;
-  if(undo){
-    const restore=element("button","","Undo");
-    restore.onclick=()=>{$("toast").hidden=true;undo();};
-    $("toast").append(restore);
+  if(action){
+    const button=element("button","",label);
+    button.onclick=()=>{$("toast").hidden=true;action();};
+    $("toast").append(button);
   }
   $("toast").hidden=false;
-  if(!persist) noticeTimeout=setTimeout(()=>$("toast").hidden=true,undo?9000:4000);
+  if(!persist) noticeTimeout=setTimeout(()=>$("toast").hidden=true,action?9000:4000);
 }
 function report(err) {
   const message = err instanceof TypeError ? "Could not connect to the local reader. Reopen the app." : err.message;
@@ -147,8 +149,13 @@ function persist() {
   pendingWrite=pendingWrite.then(savePrefs).catch(report);
   return pendingWrite;
 }
+// How the focused control was reached: a click leaves the focus on a button.
+let byMouse=false;
+window.addEventListener("pointerdown",()=>{byMouse=true;},true);
+window.addEventListener("keydown",e=>{if(e.key==="Tab")byMouse=false;},true);
 async function command(fn) {
   if(busy || !ready) return;
+  const focused=document.activeElement;
   cancelSkip();
   busy=true;
   $("error").textContent="";
@@ -156,7 +163,11 @@ async function command(fn) {
   render();
   try { await fn(); }
   catch(e) {report(e);}
-  finally { busy=false;render(); }
+  finally {
+    busy=false;render();
+    // Controls are disabled meanwhile, which drops the keyboard user's focus.
+    if(!byMouse&&document.activeElement===document.body)focused?.focus({preventScroll:true});
+  }
 }
 const active=()=>state==="playing"||state==="paused"||state==="stopping";
 const pos=()=>spoken||selected?.position||0;
@@ -414,10 +425,20 @@ async function openBook(b){
   state="stopped"; spoken=0;preview=null;returnByte=null;warming=false;
   dragging=false;dragRange=null;miniLine=null;
   if(snapshot.book_id===b.id){state=snapshot.state;b.position=state==="finished"?0:snapshot.current_byte;spoken=snapshot.spoken_byte||0;}
+  if(opened.recovered)await restorePlace(b,settings.place);
   displayBook(b);
   $("passage").replaceChildren();
   following=true;
   shelf();render();
+}
+// The server has set a damaged position file aside. Settings remember the place
+// about once a minute and at every pause.
+async function restorePlace(b,place){
+  let known=Number.isSafeInteger(place)&&place>0&&place<b.size;
+  if(known)try{
+    b.position=(await api(base+"/position","PUT",{book_id:b.id,current_byte:textMap.boundary(place)})).current_byte;
+  }catch{known=false;}
+  notice("The saved place in this book was damaged. "+(known?"Folio returned to the last place it remembers.":"The book opens at the beginning."),true);
 }
 function edition(b,i){
   if(!b.added)return {...b,cover:i};
@@ -455,7 +476,7 @@ function rememberListening(force=false){
     if(prefs.sort==="last")shelf();
   }
   if(force||changed||!p.listened||Date.now()-p.listened>60000){
-    p.listened=Date.now();persist();
+    p.listened=Date.now();p.place=pos();persist();
   }
 }
 function onPlayback(s){
@@ -468,10 +489,13 @@ function onPlayback(s){
   if(before==="playing"&&state!=="playing"&&prefs.recent[0]===selected.key)rememberListening(true);
   spoken=s.spoken_byte||0;
   selected.position=s.current_byte;
-  if(state==="failed"&&before!==state)notice(problems[s.error_code]||"Reading stopped. Check the selected Windows voice.",true);
+  if(state==="failed"&&before!==state){
+    if(s.error_code==="voice_silent")notice(problems.voice_silent,true,chooseVoice,"Choose voice");
+    else notice(problems[s.error_code]||"Reading stopped. Check the selected Windows voice.",true);
+  }
   if(state==="finished"){
     timerEnd=0;
-    selected.position=0;
+    selected.position=profile(selected).place=0;
     spoken=selected.size;
     if(!prefs.finished.includes(selected.key)){prefs.finished.push(selected.key);persist();}
   }else if((state==="playing"||selected.position)&&prefs.finished.includes(selected.key)){
@@ -544,7 +568,7 @@ async function seek(target,play=false,exact=false,remember=true){
     if(play)await start();
   }
   if(remember&&previous!==at)returnByte=previous;
-  profile(selected).listened=Date.now();
+  Object.assign(profile(selected),{listened:Date.now(),place:at});
   persist();
   setFollow(true);
   if(!$("reader").hidden)readPage(pos(),true);
@@ -738,14 +762,15 @@ $("about").onclick=async()=>{
   showPanel("info","About");
   try{$("licenses").textContent=await (await fetch("/assets/licenses.txt")).text();}catch(e){report(e);}
 };
-$("voiceButton").onclick=$("speaking").onclick=()=>{
+function chooseVoice(){
   $("voice").value=prefs.voice;
   $("rate").value=prefs.rate;
   $("vol").value=prefs.volume;
   $("chunk").value=prefs.chunk;
   paintRange($("vol"));
   showPanel("options","Voice & playback");
-};
+}
+$("voiceButton").onclick=$("speaking").onclick=chooseVoice;
 async function adjust(opts) {
   if(volumeUpdate)await volumeUpdate;
   const changed=["chunk","rate","voice"].some(k=>Object.hasOwn(opts,k)&&opts[k]!==prefs[k]);
@@ -1114,9 +1139,13 @@ window.onkeydown=e=>{
     if(id){e.preventDefault();if(!e.repeat)$(id).click();return;}
   }
   if(!panel.open&&e.key==="Escape"){if(!$("cinema").hidden)showCinema(false);else if(!$("reader").hidden)$("back").click();return;}
-  if(panel.open||e.ctrlKey||e.altKey||e.metaKey||e.target.closest("button,input,select,textarea"))return;
-  const control=({Space:"toggle",ArrowLeft:"rewind",ArrowRight:"forward",KeyB:"mark"})[e.code];
-  if(control){e.preventDefault();if(!e.repeat)$(control).click();}
+  if(panel.open||e.ctrlKey||e.altKey||e.metaKey)return;
+  const target=e.target.closest("button,input,select,textarea");
+  const control=playerKey(e.code,target,byMouse);
+  if(!control)return;
+  e.preventDefault();
+  if(target?.tagName==="BUTTON")target.blur();
+  if(!e.repeat)$(control).click();
 };
 function subscribe(){
   source=new EventSource("/api/v1/events?token="+encodeURIComponent(apiToken));
@@ -1150,6 +1179,11 @@ function cleanPrefs(saved){
 async function init(){
   $("upload").disabled=true;
   if(!apiToken)throw Error(problems.api_token_required);
+  // F5 starts the page over, but the window would stay full screen or compact.
+  if(desktop)windowTransition=windowTransition.then(async()=>{
+    await api("/library/fullscreen","PUT",{enabled:false});
+    await api("/library/mini","PUT",{enabled:false});
+  }).catch(()=>{});
   // Antivirus software can hold the file for a moment. If it stays unreadable,
   // start with defaults and leave it alone until savePrefs manages to read it.
   let first=null;

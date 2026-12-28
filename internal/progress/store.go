@@ -20,6 +20,7 @@ const (
 
 var (
 	ErrFormat          = errors.New("unsupported progress format")
+	ErrDamaged         = errors.New("damaged progress file")
 	ErrBookMismatch    = errors.New("progress belongs to a different book")
 	ErrPositionOutside = errors.New("position outside book")
 	ErrPositionInside  = errors.New("position inside UTF-8 rune")
@@ -53,7 +54,7 @@ func (JSONProgressStore) Load(book book.Book, currentSize int64) (int64, error) 
 
 	var progress Progress
 	if err := json.Unmarshal(data, &progress); err != nil {
-		return 0, fmt.Errorf("invalid progress JSON: %w", err)
+		return 0, fmt.Errorf("%w: invalid progress JSON: %v", ErrDamaged, err)
 	}
 	pos, err := ValidateForBook(book, progress, currentSize)
 	if err != nil {

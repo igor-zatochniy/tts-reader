@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/igor-zatochniy/tts-reader/internal/book"
 	"github.com/igor-zatochniy/tts-reader/internal/progress"
+	"github.com/igor-zatochniy/tts-reader/internal/tts"
 )
 
 func TestLibraryPrivacyAndOfflineEditions(t *testing.T) {
@@ -98,6 +100,66 @@ func TestDamagedClassicIsRestored(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || digest(data) != order[0] {
 		t.Fatalf("копія досі пошкоджена: %v", err)
 	}
+}
+
+func TestDamagedPlaceDoesNotBlockTheBook(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	routes := api.Routes()
+	open := func() (book.Book, bool) {
+		var item struct {
+			ID        string
+			Recovered bool
+		}
+		rec := performJSON(t, routes, "POST", "/library/open?key="+order[0], nil)
+		decodeJSON(t, rec, &item)
+		b, ok := api.store.Get(item.ID)
+		if rec.Code != 200 || !ok {
+			t.Fatalf("книгу не відкрито: %d", rec.Code)
+		}
+		return b, item.Recovered
+	}
+	b, recovered := open()
+	if recovered {
+		t.Fatal("немає чого відновлювати")
+	}
+	if err := progress.SaveBook(b, 500); err != nil {
+		t.Fatal(err)
+	}
+	if _, recovered = open(); recovered {
+		t.Fatal("справну позицію відкладено")
+	}
+	outside, _ := json.Marshal(progress.ProgressForBook(b, b.Size+1))
+	for _, damaged := range []string{"", strings.Repeat("\x00", 180), `{"version":4,"last_po`, string(outside)} {
+		if err := os.WriteFile(b.SaveFile, []byte(damaged), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, recovered = open(); !recovered {
+			t.Fatalf("файл досі блокує книгу: %q", damaged)
+		}
+		if data, err := os.ReadFile(strings.TrimSuffix(b.SaveFile, ".json") + ".damaged.json"); err != nil || string(data) != damaged {
+			t.Fatalf("пошкоджений файл не збережено: %v", err)
+		}
+		if at, err := (progress.JSONProgressStore{}).Load(b, b.Size); err != nil || at != 0 {
+			t.Fatalf("Play досі недоступний: %d, %v", at, err)
+		}
+	}
+	// Дані новішої версії не пошкоджені, тому залишаються на місці.
+	newer := `{"version":5}`
+	if err := os.WriteFile(b.SaveFile, []byte(newer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, recovered = open(); recovered {
+		t.Fatal("новіший формат відкладено")
+	}
+	if data, _ := os.ReadFile(b.SaveFile); string(data) != newer {
+		t.Fatalf("новіший формат змінено: %q", data)
+	}
+}
+
+func TestPreviewExplainsASilentVoice(t *testing.T) {
+	routes := newTestLocalAPI(t, func(string) error { return tts.ErrSilent }).Routes()
+	assertErrorCode(t, performRawJSON(t, routes, "POST", "/library/preview", `{"voice":"","rate":0,"volume":50,"sample":"Перше речення."}`), 422, "voice_silent")
 }
 
 func TestPlaybackVoiceLimits(t *testing.T) {

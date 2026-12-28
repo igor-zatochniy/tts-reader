@@ -50,7 +50,7 @@ jobs:
           node-version: 24
 
       - name: Test reader interface
-        run: node --test ui/navigation.test.cjs ui/settings.test.cjs
+        run: node --test ui/navigation.test.cjs ui/settings.test.cjs ui/keys.test.cjs
 
       - name: Check formatting
         shell: pwsh

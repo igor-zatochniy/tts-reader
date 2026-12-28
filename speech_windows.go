@@ -26,6 +26,7 @@ var speechWorker string
 
 type speechCommand struct {
 	line   string
+	text   string
 	word   func(int)
 	result chan error
 }
@@ -48,7 +49,7 @@ func newPlaybackEngines(factory tts.SpeakerFactory, voices tts.VoiceProvider) tt
 }
 
 // Запускаємо процес лише для відтворення, а не під час отримання переліку голосів.
-func (v *sessionVoice) send(ctx context.Context, line string, word func(int)) error {
+func (v *sessionVoice) send(ctx context.Context, req speechCommand) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -61,7 +62,7 @@ func (v *sessionVoice) send(ctx context.Context, line string, word func(int)) er
 			v.err = v.run(worker, cancel)
 		}()
 	})
-	req := speechCommand{line, word, make(chan error, 1)}
+	req.result = make(chan error, 1)
 	select {
 	case v.request <- req:
 	case <-ctx.Done():
@@ -84,18 +85,18 @@ func (v *sessionVoice) Speak(ctx context.Context, text string) error {
 }
 
 func (v *sessionVoice) SpeakTracked(ctx context.Context, text string, word func(int)) error {
-	return v.send(ctx, "say "+base64.StdEncoding.EncodeToString([]byte(text)), word)
+	return v.send(ctx, speechCommand{line: "say " + base64.StdEncoding.EncodeToString([]byte(text)), text: text, word: word})
 }
 
 func (v *sessionVoice) SetPaused(ctx context.Context, pause bool) error {
 	if pause {
-		return v.send(ctx, "pause", nil)
+		return v.send(ctx, speechCommand{line: "pause"})
 	}
-	return v.send(ctx, "resume", nil)
+	return v.send(ctx, speechCommand{line: "resume"})
 }
 
 func (v *sessionVoice) SetVolume(ctx context.Context, volume int) error {
-	return v.send(ctx, "volume "+strconv.Itoa(volume), nil)
+	return v.send(ctx, speechCommand{line: "volume " + strconv.Itoa(volume)})
 }
 
 func (v *sessionVoice) Stop(ctx context.Context) error {
@@ -242,7 +243,16 @@ func (v *sessionVoice) control(ctx context.Context, cancel context.CancelFunc, i
 				if speech.result == nil {
 					return errors.New("unexpected Windows voice completion")
 				}
-				speech.result <- nil
+				// Голос уже запущено, тому це чистий час мовлення без пауз користувача.
+				spent := v.cfg.TTSTimeout - remaining
+				if !paused {
+					spent += time.Since(started)
+				}
+				if tts.Silent(speech.text, v.cfg.Rate, spent) {
+					speech.result <- tts.ErrSilent
+				} else {
+					speech.result <- nil
+				}
 				speech = speechCommand{}
 				deadline = nil
 			case "failed":

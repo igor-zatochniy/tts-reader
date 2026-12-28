@@ -716,6 +716,7 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 		return sessionResult{state: Failed, position: startPos, err: err}
 	}
 	durablePosition := startPos
+	quiet := quietVoice{start: startPos}
 
 	for {
 		if !m.waitUntilPlayable(session) {
@@ -730,6 +731,9 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 						return sessionResult{state: Stopped, position: durablePosition}
 					}
 					return sessionResult{state: Failed, position: durablePosition, err: err}
+				}
+				if quiet.unheard() {
+					return sessionResult{state: Failed, position: startPos, err: tts.ErrSilent}
 				}
 				return sessionResult{state: Finished, position: book.Size}
 			}
@@ -764,6 +768,12 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 		} else {
 			err = session.engine.Speak(session.ctx, chunk.Text)
 		}
+		if err == nil || errors.Is(err, tts.ErrSilent) {
+			if quiet.note(chunk.StartByte, tts.Letters(chunk.Text), err != nil) {
+				return sessionResult{state: Failed, position: quiet.start, err: err}
+			}
+			err = nil
+		}
 		if err != nil {
 			if session.ctx.Err() != nil {
 				return sessionResult{state: Stopped}
@@ -781,6 +791,37 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 		m.updateProgress(session.id, "progress.updated", chunk.EndByte)
 	}
 }
+
+// quietVoice помічає голос, який не вміє читати цю книгу. Без перевірки він за
+// хвилину «дочитав» би її в тиші, і збережене місце зникло б. Іншомовна цитата
+// не має зупиняти книгу, тому після почутого мовлення терпимо довшу тишу.
+type quietVoice struct {
+	start   int64 // Початок тиші: сюди повертаємося після помилки.
+	letters int
+	heard   bool
+}
+
+const (
+	quietAtStart = 400
+	quietLater   = 1500
+)
+
+func (q *quietVoice) note(at int64, letters int, silent bool) bool {
+	if !silent {
+		if letters >= tts.MinJudgedLetters {
+			q.heard, q.letters = true, 0
+		}
+		return false
+	}
+	if q.heard && q.letters == 0 {
+		q.start = at
+	}
+	q.letters += letters
+	return q.letters >= quietLater || !q.heard && q.letters >= quietAtStart
+}
+
+// unheard — короткий текст закінчився, а голос так нічого й не вимовив.
+func (q *quietVoice) unheard() bool { return !q.heard && q.letters > 0 }
 
 func validatePlaybackBookMetadata(file *os.File, expected bookpkg.FileIdentity) error {
 	info, err := file.Stat()
@@ -977,6 +1018,9 @@ func playbackErrorCode(err error) string {
 	}
 	if errors.Is(err, ErrStopping) {
 		return "playback_stopping"
+	}
+	if errors.Is(err, tts.ErrSilent) {
+		return "voice_silent"
 	}
 	return "internal_error"
 }
