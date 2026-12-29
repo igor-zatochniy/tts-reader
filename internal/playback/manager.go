@@ -1019,8 +1019,8 @@ func playbackErrorCode(err error) string {
 	if errors.Is(err, ErrStopping) {
 		return "playback_stopping"
 	}
-	if errors.Is(err, tts.ErrSilent) {
-		return "voice_silent"
+	if code := tts.VoiceErrorCode(err); code != "" {
+		return code
 	}
 	return "internal_error"
 }

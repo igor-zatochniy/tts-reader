@@ -433,6 +433,14 @@ func publicErrorMessageForCode(code string) string {
 		return "book file changed during playback"
 	case "voice_silent":
 		return "voice did not speak the text"
+	case "supertonic_unavailable":
+		return tts.ErrSupertonic.Error()
+	case "google_auth":
+		return tts.ErrGoogleAuth.Error()
+	case "google_speech":
+		return tts.ErrGoogleSpeech.Error()
+	case "audio_output":
+		return tts.ErrAudio.Error()
 	case "internal_error":
 		return "internal server error"
 	default:

@@ -169,6 +169,12 @@ dialog label:not(#drop){gap:7px}
 dialog input:not([type=range]),textarea,dialog select{border:1px solid var(--edge);border-radius:7px;padding:11px 12px;background:var(--bg);width:100%;font-weight:500}
 textarea{resize:vertical}
 dialog .segment button{flex:1;min-height:36px}
+#voiceChoices{display:flex;flex-wrap:wrap;gap:12px}
+#options{gap:12px}
+#voiceChoices label{flex:1 1 140px;min-width:0}
+#voiceChoices select{min-width:0}
+#voiceHint{line-height:1.5;margin:0}
+#options #cloudLabel:not([hidden]){display:flex;align-items:center;font-size:13px}
 #drop{display:grid;justify-items:center;position:relative;gap:6px;padding:25px 14px;border:1px dashed #a99996;border-radius:7px;background:var(--bg);text-align:center;overflow-wrap:anywhere}
 #drop:focus-within{outline:2px solid var(--accent)}
 #drop svg{width:33px;height:33px;color:var(--hot)}

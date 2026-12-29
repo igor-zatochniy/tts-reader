@@ -114,7 +114,8 @@ func listVoices(parent context.Context) ([]string, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, powerShellCommandError("voice discovery failed", err, stderr.String())
+		// Neural providers do not depend on the PowerShell SAPI bridge.
+		return tts.NeuralVoices(), nil
 	}
 
 	var voices []string
@@ -124,7 +125,7 @@ func listVoices(parent context.Context) ([]string, error) {
 			voices = append(voices, voice)
 		}
 	}
-	return voices, nil
+	return append(voices, tts.NeuralVoices()...), nil
 }
 
 func powerShellCommandError(operation string, err error, stderr string) error {

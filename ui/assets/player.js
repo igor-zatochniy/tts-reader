@@ -43,6 +43,10 @@ const problems = {
   progress_format_unsupported:"The saved data could not be read. It has not been changed.",
   progress_damaged:"The saved place is damaged. Reopen the book to continue.",
   voice_silent:"This voice cannot read this text. Choose or install a voice for the language of the book.",
+  supertonic_unavailable:"Supertonic 3 could not read this passage. Run scripts/Install-Supertonic.ps1 from Folio and retry.",
+  google_auth:"Google Cloud access failed. Check your application default login, billing project and Text-to-Speech API.",
+  google_speech:"Google could not read this passage. Check your internet connection and Cloud quota.",
+  audio_output:"Check your audio output device, then reopen Folio.",
   book_not_utf8:"Choose non-empty plain text saved as UTF-8.",
   internal_error:"Could not complete this action. Check your Windows voice and local storage."
 };
@@ -392,7 +396,7 @@ function render(){
   const saved=prefs.marks.some(m=>m.key===selected.key&&m.byte===pos());
   $("mark").setAttribute("aria-pressed",saved);
   buttonLabel("mark",saved?"Remove bookmark":"Save bookmark");
-  $("rateLabel").textContent=rates[prefs.rate];
+  $("rateLabel").textContent=prefs.voice.startsWith("chirp:")?"Online":rates[prefs.rate];
   $("volume").value=prefs.volume;
   paintRange($("volume"));
   $("mute").replaceChildren(icon(prefs.volume?"volume-2":"volume-x"));
@@ -422,7 +426,7 @@ async function openBook(b){
   const snapshot=await api(base);
   selected=b;
   const settings=profile(b);
-  prefs.voice=settings.voice??defaultSpeech.voice;
+  prefs.voice=typeof settings.voice==="string"?settings.voice:defaultSpeech.voice;
   if(voiceNames && !voiceNames.has(prefs.voice))prefs.voice="";
   prefs.rate=Object.hasOwn(rates,settings.rate)?settings.rate:defaultSpeech.rate;
   b.id=opened.id;
@@ -496,8 +500,8 @@ function onPlayback(s){
   spoken=s.spoken_byte||0;
   selected.position=s.current_byte;
   if(state==="failed"&&before!==state){
-    if(s.error_code==="voice_silent")notice(problems.voice_silent,true,chooseVoice,"Choose voice");
-    else notice(problems[s.error_code]||"Reading stopped. Check the selected Windows voice.",true);
+    if(/^(voice_|supertonic_|google_|audio_)/.test(s.error_code))notice(problems[s.error_code],true,chooseVoice,"Choose voice");
+    else notice(problems[s.error_code]||"Reading stopped. Check the selected voice.",true);
   }
   if(state==="finished"){
     timerEnd=0;
@@ -539,6 +543,10 @@ async function stop(){
   onPlayback(await api(base+"/stop","POST"));
 }
 function speechParams(options=prefs){
+  if(options.voice.startsWith("chirp:")&&!cloudBooks.has(selected.key)){
+    chooseVoice();
+    throw Error("Allow online reading for this book, then apply and press Play.");
+  }
   return {book_id:selected.id,voice:options.voice,rate:options.rate,volume:options.volume,chunk_size:options.chunk};
 }
 async function start(){
@@ -787,8 +795,55 @@ $("about").onclick=async()=>{
   showPanel("info","About");
   try{$("licenses").textContent=await (await fetch("/assets/licenses.txt")).text();}catch(e){report(e);}
 };
+const cloudBooks=new Set();
+function chosenVoice(){
+  const id=$("voice").value;
+  if($("engine").value!=="windows"&&!id)throw Error("Wait for the voice list and try again.");
+  if(id.startsWith("chirp:")){
+    if(!$("cloudConsent").checked)throw Error("Allow Google to read this book or choose an offline voice.");
+    cloudBooks.add(selected.key);
+  }
+  return id;
+}
+function showVoices(preferred){
+  const provider=$("engine").value;
+  const online=provider==="chirp";
+  const windows=provider==="windows";
+  $("languageChoice").hidden=windows;
+  $("voiceHint").hidden=windows;
+  $("cloudLabel").hidden=!online;
+  $("voiceHint").textContent=online
+    ?"Preview and playback send book text to Google Cloud and may incur charges. Requires Google Cloud application default credentials."
+    :"Runs on this PC. For first use, run Install-Supertonic.ps1 from Folio’s scripts folder to download the voices.";
+  const prefix=provider+":"+$("voiceLanguage").value+":";
+  $("voice").replaceChildren();
+  if(windows)$("voice").append(new Option("System default",""));
+  for(const id of voiceNames||[]){
+    if(windows?/^(supertonic|chirp):/.test(id):!id.startsWith(prefix))continue;
+    const voice=windows?id:id.slice(prefix.length);
+    const option=document.createElement("option");
+    option.value=id;option.textContent = voice;
+    $("voice").append(option);
+    if(id===preferred)option.selected=true;
+  }
+}
+function setVoice(id){
+  const match=/^(supertonic|chirp):(ru|uk):/.exec(id);
+  $("engine").value=match?.[1]||"windows";
+  if(match)$("voiceLanguage").value=match[2];
+  showVoices(id);
+}
+$("engine").onchange=()=>showVoices(prefs.voice);
+$("voiceLanguage").onchange=()=>showVoices($("voice").value.replace(/:(ru|uk):/,":"+$("voiceLanguage").value+":"));
+$("cloudConsent").onchange=()=>{
+  if($("cloudConsent").checked)return;
+  cloudBooks.delete(selected.key);
+  sampleRequest?.abort();
+  if(active()&&prefs.voice.startsWith("chirp:"))stop().catch(report);
+};
 function chooseVoice(){
-  $("voice").value=prefs.voice;
+  setVoice(prefs.voice);
+  $("cloudConsent").checked=cloudBooks.has(selected.key);
   $("rate").value=prefs.rate;
   $("vol").value=prefs.volume;
   $("chunk").value=prefs.chunk;
@@ -807,12 +862,13 @@ async function adjust(opts) {
   persist();panel.close();
 }
 $("testVoice").onclick=()=>command(async()=>{
+  const voice=chosenVoice();
   const resume=state==="playing";
   const request=sampleRequest=new AbortController();
   $("testVoice").textContent="Playing sample…";
   try{
     if(resume)onPlayback(await api(base+"/pause","POST"));
-    await api("/library/preview","POST",{voice:$("voice").value,rate:+$("rate").value,volume:+$("vol").value,
+    await api("/library/preview","POST",{voice,rate:+$("rate").value,volume:+$("vol").value,
       sample:textMap.excerpt(pos(),72)},request.signal);
   }catch(e){if(e.name!=="AbortError")throw e;}
   finally{
@@ -821,7 +877,7 @@ $("testVoice").onclick=()=>command(async()=>{
     if(resume&&state==="paused")onPlayback(await api(base+"/resume","POST"));
   }
 });
-$("apply").onclick=()=>command(()=>adjust({voice:$("voice").value||"",rate:+$("rate").value,volume:+$("vol").value,chunk:+$("chunk").value}));
+$("apply").onclick=()=>command(()=>adjust({voice:chosenVoice(),rate:+$("rate").value,volume:+$("vol").value,chunk:+$("chunk").value}));
 $("vol").oninput=()=>paintRange($("vol"));
 let volumeUpdate=null, pendingVolume=null;
 async function applyVolume(){
@@ -851,15 +907,10 @@ $("mute").onclick=()=>command(()=>{
 });
 async function loadVoices(){
   const response=await api("/api/v1/voices");
-  for(const item of response.voices){
-    const voice=item.name;
-    const option=document.createElement("option");
-    option.value=voice;option.textContent = voice;
-    $("voice").append(option);
-  }
   voiceNames=new Set(response.voices.map(v=>v.name));
   if(!voiceNames.has(prefs.voice))prefs.voice="";
-  $("voice").value=prefs.voice;
+  if(panel.open&&!$("options").hidden)showVoices(prefs.voice);
+  else setVoice(prefs.voice);
 }
 let pendingFile;
 function inputMode(file) {

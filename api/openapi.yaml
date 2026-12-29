@@ -2,12 +2,12 @@ openapi: 3.0.3
 info:
   title: Audiobook TTS Reader Local API
   version: 1.0.0
-  description: Local loopback API for controlling Windows SAPI audiobook playback. Mutating requests, voice discovery and event streaming require the per-run API token printed by `tts-reader serve`.
+  description: Local loopback API for controlling audiobook playback. Mutating requests, voice discovery and event streaming require the per-run API token printed by `tts-reader serve`. Choosing a chirp voice sends text to Google Cloud and may incur charges.
 servers:
   - url: http://127.0.0.1:8080
 tags:
   - name: Voices
-    description: Installed local Windows SAPI voices.
+    description: Windows SAPI voices and optional Supertonic 3 and Google Chirp 3 HD voices.
   - name: Books
     description: Local text files registered for the current API process.
   - name: Playback
@@ -35,7 +35,7 @@ paths:
     get:
       tags: [Voices]
       operationId: listVoices
-      summary: List installed Windows SAPI voices
+      summary: List installed SAPI voices and supported neural voice IDs, including providers that require setup
       security:
         - ApiTokenHeader: []
       responses:
@@ -385,10 +385,11 @@ components:
           x-go-name: BookID
         voice:
           type: string
+          description: SAPI voice name or neural voice ID from /voices, e.g. supertonic:uk:F1 (offline) or chirp:ru:Charon (sends text to Google Cloud).
           example: "Microsoft Irina Desktop"
         rate:
           type: integer
-          description: Windows SAPI speech rate, zero is normal.
+          description: Speech rate, zero is normal.
           minimum: -10
           maximum: 10
           default: 0
@@ -453,7 +454,7 @@ components:
           minimum: 1
         error_code:
           type: string
-          enum: [internal_error, playback_stopping, book_modified, voice_silent]
+          enum: [internal_error, playback_stopping, book_modified, voice_silent, supertonic_unavailable, google_auth, google_speech, audio_output]
         error:
           type: string
 

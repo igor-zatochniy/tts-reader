@@ -57,20 +57,32 @@ func (e PlaybackEventType) Valid() bool {
 
 // Defines values for PlaybackStateErrorCode.
 const (
-	PlaybackStateErrorCodeBookModified     PlaybackStateErrorCode = "book_modified"
-	PlaybackStateErrorCodeInternalError    PlaybackStateErrorCode = "internal_error"
-	PlaybackStateErrorCodePlaybackStopping PlaybackStateErrorCode = "playback_stopping"
-	PlaybackStateErrorCodeVoiceSilent      PlaybackStateErrorCode = "voice_silent"
+	PlaybackStateErrorCodeAudioOutput           PlaybackStateErrorCode = "audio_output"
+	PlaybackStateErrorCodeBookModified          PlaybackStateErrorCode = "book_modified"
+	PlaybackStateErrorCodeGoogleAuth            PlaybackStateErrorCode = "google_auth"
+	PlaybackStateErrorCodeGoogleSpeech          PlaybackStateErrorCode = "google_speech"
+	PlaybackStateErrorCodeInternalError         PlaybackStateErrorCode = "internal_error"
+	PlaybackStateErrorCodePlaybackStopping      PlaybackStateErrorCode = "playback_stopping"
+	PlaybackStateErrorCodeSupertonicUnavailable PlaybackStateErrorCode = "supertonic_unavailable"
+	PlaybackStateErrorCodeVoiceSilent           PlaybackStateErrorCode = "voice_silent"
 )
 
 // Valid indicates whether the value is a known member of the PlaybackStateErrorCode enum.
 func (e PlaybackStateErrorCode) Valid() bool {
 	switch e {
+	case PlaybackStateErrorCodeAudioOutput:
+		return true
 	case PlaybackStateErrorCodeBookModified:
+		return true
+	case PlaybackStateErrorCodeGoogleAuth:
+		return true
+	case PlaybackStateErrorCodeGoogleSpeech:
 		return true
 	case PlaybackStateErrorCodeInternalError:
 		return true
 	case PlaybackStateErrorCodePlaybackStopping:
+		return true
+	case PlaybackStateErrorCodeSupertonicUnavailable:
 		return true
 	case PlaybackStateErrorCodeVoiceSilent:
 		return true
@@ -187,10 +199,12 @@ type StartPlaybackRequest struct {
 	BookID    string `json:"book_id"`
 	ChunkSize *int   `json:"chunk_size,omitempty"`
 
-	// Rate Windows SAPI speech rate, zero is normal.
+	// Rate Speech rate, zero is normal.
 	Rate int `json:"rate,omitempty,omitzero"`
 
-	// Voice Example: Microsoft Irina Desktop
+	// Voice SAPI voice name or neural voice ID from /voices, e.g. supertonic:uk:F1 (offline) or chirp:ru:Charon (sends text to Google Cloud).
+	//
+	// Example: Microsoft Irina Desktop
 	Voice  string `json:"voice,omitempty,omitzero"`
 	Volume *int   `json:"volume,omitempty"`
 }

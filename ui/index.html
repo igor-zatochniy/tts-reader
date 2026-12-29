@@ -149,7 +149,17 @@
    <button class="primary">Save bookmark</button>
  </form>
  <div id="options" hidden>
-   <label>Windows voice<select id="voice"><option value="">System default</option></select></label>
+   <label>Speech engine<select id="engine">
+    <option value="windows">Windows · System voices</option>
+    <option value="supertonic">Supertonic 3 · Offline</option>
+    <option value="chirp">Google Chirp 3 HD · Online</option>
+   </select></label>
+   <div id="voiceChoices">
+    <label id="languageChoice" hidden>Language<select id="voiceLanguage"><option value="ru">Русский</option><option value="uk">Українська</option></select></label>
+    <label>Voice<select id="voice"><option value="">System default</option></select></label>
+   </div>
+   <p id="voiceHint" class="subtle" hidden></p>
+   <label id="cloudLabel" class="check" hidden><input id="cloudConsent" type="checkbox">Allow Google to read this book in this session</label>
    <label>Speaking rate<select id="rate"><option value="-4">Much slower</option><option value="-2">Slower</option><option value="0">Normal</option><option value="2">Faster</option><option value="4">Much faster</option></select></label>
    <label>Volume<input type="range" min="0" max="100" id="vol" aria-label="Speech volume"></label>
    <label>Text per passage<select id="chunk"><option value="120">Short</option><option value="250">Medium</option><option value="400">Long</option></select></label>
@@ -177,7 +187,7 @@
    <button id="remove" hidden><i data-i="trash-2"></i>Remove this book</button>
    <button id="about"><i data-i="info"></i>About Folio</button>
  </div>
- <div id="info" hidden><b>Folio · Audiobook TTS Reader</b><p>Local Windows speech. Listening times are estimates. Pause keeps the current voice in place. After stopping, playback resumes from the last unfinished passage.</p><p>English editions: Jack London, Jane Austen, H. G. Wells, F. Scott Fitzgerald, Frances Hodgson Burnett and Herman Melville.</p><details><summary>Open source licenses</summary><pre id="licenses"></pre></details></div>
+ <div id="info" hidden><b>Folio · Audiobook TTS Reader</b><p>Windows voices and Supertonic 3 work locally. Google Chirp 3 HD sends text to Google Cloud. Listening times and neural voice highlighting are estimates. After stopping, playback resumes from the last unfinished passage.</p><p>English editions: Jack London, Jane Austen, H. G. Wells, F. Scott Fitzgerald, Frances Hodgson Burnett and Herman Melville.</p><details><summary>Open source licenses</summary><pre id="licenses"></pre></details></div>
  <div id="choices" hidden></div>
  <div id="deleteCopy" hidden><p id="confirmation"></p><p class="subtle">Only the library copy will be deleted. Your original file and reading position will stay on this PC.</p><button id="confirm" class="primary">Remove copy</button></div>
  <div id="error" role="alert"></div>

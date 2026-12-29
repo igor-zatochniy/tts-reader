@@ -37,8 +37,17 @@ foreach ($exeName in 'Folio.exe', 'tts-reader-windows-amd64.exe') {
 Assert-ReleaseCommit
 $releaseJSON = & gh release view $Tag --repo $Repository --json isDraft
 if ($LASTEXITCODE -ne 0) {
-    $notes = "## Folio | Turn your reading list into listening time.`n`nDownload **Folio.exe** for Windows 10/11 x64. Open a text file, paste a passage, or start with six included English classics. Listen with Windows voices, follow the highlighted text and come back to your saved place. No account or cloud speech service required.`n`nRequires WebView2 Runtime and Windows PowerShell with System.Speech. The separate **tts-reader-windows-amd64.exe** is for CLI and API use. Each executable has its own SHA-256 file.`n`nVerified commit: $Commit"
-    Invoke-Gh -Arguments @('release', 'create', $Tag, '--repo', $Repository, '--verify-tag', '--draft', '--title', $Tag, '--notes', $notes) | Out-Null
+    $notes = @"
+Download **Folio.exe** for Windows 10/11 x64 with WebView2. Windows voices remain the default. Open **Voice and speed** to choose a speech engine, language and voice for each book.
+
+- **Supertonic 3** reads Russian and Ukrainian offline with ten voices. Install 64-bit Python 3.11 to 3.14 and run [Install-Supertonic.ps1](https://github.com/$Repository/blob/$Tag/scripts/Install-Supertonic.ps1) once to download the model and dependencies.
+- **Google Chirp 3 HD** offers eight voices in both languages. This option requires Google Cloud credentials. Preview and playback send text to Google and may incur charges.
+
+See the [setup guide](https://github.com/$Repository/blob/$Tag/README.md) for both engines. Neural voice highlighting is approximate. **tts-reader-windows-amd64.exe** provides the CLI and local API. Each executable has a SHA-256 file.
+
+Verified commit $Commit
+"@
+    Invoke-Gh -Arguments @('release', 'create', $Tag, '--repo', $Repository, '--verify-tag', '--draft', '--title', "$Tag - Read in Russian and Ukrainian with offline and online voices", '--notes', $notes) | Out-Null
     $releaseJSON = Invoke-Gh -Arguments @('release', 'view', $Tag, '--repo', $Repository, '--json', 'isDraft')
 }
 $release = $releaseJSON | ConvertFrom-Json

@@ -96,9 +96,19 @@ func runWithOptions(args []string, stdout, stderr io.Writer, makeSpeaker tts.Spe
 	}
 	defer cleanupSignals()
 
+	var speak tts.SpeakFunc
+	if tts.IsNeural(cfg.Voice) {
+		engine := newPlaybackEngines(makeSpeaker, listVoices)(cfg)
+		if live, ok := engine.(tts.LiveEngine); ok {
+			defer live.Close()
+		}
+		speak = engine.Speak
+	} else {
+		speak = makeSpeaker(cfg)
+	}
 	app := &App{
 		cfg:     cfg,
-		speaker: makeSpeaker(cfg),
+		speaker: speak,
 		stdout:  stdout,
 		stderr:  stderr,
 		ctx:     ctx,
@@ -284,7 +294,7 @@ func parseConfig(args []string, output io.Writer) (tts.Config, error) {
 	fs.StringVar(&cfg.BookFile, "book", "book.txt", "Шлях до текстового файлу книги")
 	fs.StringVar(&cfg.SaveFile, "save", "", "Шлях до файлу прогресу")
 	fs.StringVar(&cfg.StartPhrase, "start", "", "Фраза для старту, яка ігнорує збережену позицію після перевірки progress")
-	fs.StringVar(&cfg.Voice, "voice", "", "Точна назва голосу Windows SAPI")
+	fs.StringVar(&cfg.Voice, "voice", "", "Назва SAPI, supertonic:uk:F1 (локально) або chirp:ru:Charon (Google Cloud)")
 	fs.IntVar(&cfg.ChunkSize, "chunk", chunk.DefaultSize, "Розмір фрагмента для озвучення у символах")
 	fs.DurationVar(&cfg.TTSTimeout, "tts-timeout", defaultTTSTimeout, "Максимальний час очікування одного TTS-фрагмента")
 

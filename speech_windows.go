@@ -44,6 +44,9 @@ type sessionVoice struct {
 func newPlaybackEngines(factory tts.SpeakerFactory, voices tts.VoiceProvider) tts.EngineFactory {
 	base := tts.NewFunctionEngineFactory(factory, voices)
 	return func(cfg tts.Config) tts.Engine {
+		if tts.IsNeural(cfg.Voice) {
+			return newNeural(base(cfg), cfg)
+		}
 		return &sessionVoice{Engine: base(cfg), cfg: cfg, request: make(chan speechCommand), done: make(chan struct{})}
 	}
 }

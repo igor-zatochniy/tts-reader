@@ -491,14 +491,20 @@ func (api *LocalAPI) previewVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.previewing.Store(false)
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	timeout := 20 * time.Second
+	if tts.IsNeural(input.Voice) {
+		// Cold model loads and Google authentication can exceed the SAPI limit.
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	engine := api.engines(tts.Config{Voice: input.Voice, Rate: input.Rate, Volume: input.Volume, TTSTimeout: 20 * time.Second})
+	engine := api.engines(tts.Config{Voice: input.Voice, Rate: input.Rate, Volume: input.Volume, TTSTimeout: timeout})
 	if live, ok := engine.(tts.LiveEngine); ok {
 		defer live.Close()
 	}
-	if err := engine.Speak(ctx, input.Sample); errors.Is(err, tts.ErrSilent) {
-		writeError(w, http.StatusUnprocessableEntity, "voice_silent", publicErrorMessageForCode("voice_silent"))
+	if err := engine.Speak(ctx, input.Sample); tts.VoiceErrorCode(err) != "" {
+		code := tts.VoiceErrorCode(err)
+		writeError(w, http.StatusUnprocessableEntity, code, publicErrorMessageForCode(code))
 		return
 	} else if err != nil {
 		writeError(w, 500, "preview_failed", "Could not play the sample with this voice.")
