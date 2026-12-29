@@ -117,12 +117,19 @@ async function writePrefs(value) {
   prefsTag=res.headers.get("ETag");
   return true;
 }
-async function savePrefs() {
+async function savePrefs(action) {
   for(let attempt=0;attempt<5;attempt++){
     if(prefsTag===null)await adoptPrefs();
     const next=ownPrefs();
-    if(!repairPrefs&&equalValues(next,syncedPrefs))return;
-    if(await writePrefs(next)){syncedPrefs=next;repairPrefs=false;return;}
+    const result=action&&changeBookmark(next.marks,action);
+    if(result?.error)return result;
+    if(result)next.marks=result.marks;
+    else if(!repairPrefs&&equalValues(next,syncedPrefs))return;
+    if(await writePrefs(next)){
+      syncedPrefs=next;repairPrefs=false;
+      if(result)prefs.marks=structuredClone(next.marks);
+      return result;
+    }
     prefsTag=null;
   }
   throw Error("Your latest changes could not be saved. Close other Folio windows and try again.");
@@ -130,23 +137,22 @@ async function savePrefs() {
 async function adoptPrefs() {
   const latest=await readPrefs(), theirs=cleanPrefs(latest.value);
   const merged=mergeSettings(syncedPrefs,ownPrefs(),theirs);
-  // Buttons on the shelf hold bookmark objects, so keep their identity.
-  const marks=merged.marks.map(m=>{
-    const own=prefs.marks.find(v=>v.key===m.key&&v.byte===m.byte);
-    return own?Object.assign(own,m):m;
-  });
   defaultSpeech={voice:merged.voice,rate:merged.rate};
-  Object.assign(prefs,merged,{marks,voice:prefs.voice,rate:prefs.rate});
-  syncedPrefs=theirs;
+  Object.assign(prefs,merged,{voice:prefs.voice,rate:prefs.rate});
+  syncedPrefs=structuredClone(theirs);
+  for(const b of books){
+    const saved=prefs.profiles[b.key];
+    if(b.added&&saved)Object.assign(b,bookChanges(b,edition(b,b.cover)));
+  }
   prefsTag=latest.tag;
   repairPrefs=!!latest.recovered;
   $("theme").value=prefs.theme;$("sort").value=prefs.sort;
   theme();
-  if(selected){shelf();render();if(!$("reader").hidden)applyPaper();}
+  if(selected){displayBook(selected);shelf();render();if(!$("reader").hidden)applyPaper();}
 }
 function persist() {
   if(!ready)return;
-  pendingWrite=pendingWrite.then(savePrefs).catch(report);
+  pendingWrite=pendingWrite.then(()=>savePrefs()).catch(report);
   return pendingWrite;
 }
 // How the focused control was reached: a click leaves the focus on a button.
@@ -171,7 +177,7 @@ async function command(fn) {
 }
 const active=()=>state==="playing"||state==="paused"||state==="stopping";
 const pos=()=>spoken||selected?.position||0;
-const completed=b=>prefs.finished.includes(b.key)&&!b.position;
+const completed=b=>b.position===b.size||prefs.finished.includes(b.key)&&!b.position;
 const inFilter=b=>filter==="all"||(filter==="finished"?completed(b):b.position>0&&!completed(b));
 function landscape(el,b) {
   el.classList.toggle("customScene",b.cover<0);
@@ -434,9 +440,9 @@ async function openBook(b){
 // The server has set a damaged position file aside. Settings remember the place
 // about once a minute and at every pause.
 async function restorePlace(b,place){
-  let known=Number.isSafeInteger(place)&&place>0&&place<b.size;
+  let known=Number.isSafeInteger(place)&&place>0&&place<=b.size;
   if(known)try{
-    b.position=(await api(base+"/position","PUT",{book_id:b.id,current_byte:textMap.boundary(place)})).current_byte;
+    b.position=(await api(base+"/position","PUT",{book_id:b.id,current_byte:textMap.position(place)})).current_byte;
   }catch{known=false;}
   notice("The saved place in this book was damaged. "+(known?"Folio returned to the last place it remembers.":"The book opens at the beginning."),true);
 }
@@ -498,7 +504,7 @@ function onPlayback(s){
     selected.position=profile(selected).place=0;
     spoken=selected.size;
     if(!prefs.finished.includes(selected.key)){prefs.finished.push(selected.key);persist();}
-  }else if((state==="playing"||selected.position)&&prefs.finished.includes(selected.key)){
+  }else if((state==="playing"||selected.position&&selected.position<selected.size)&&prefs.finished.includes(selected.key)){
     prefs.finished=prefs.finished.filter(k=>k!==selected.key);persist();
   }
   if(wasVisible!==inFilter(selected)||prefs.sort==="last"&&before!==state)shelf();
@@ -547,6 +553,7 @@ async function restart(target,play,options=prefs){
   onPlayback(await api(base));
 }
 async function listen(){
+  if(selected.position===selected.size)return seek(0,true,true,false);
   const last=profile(selected).listened;
   if(prefs.recap&&last&&Date.now()-last>=1800000&&pos()>0&&state!=="finished"){
     await seek(textMap.sentence(pos(),-1),true,true);
@@ -560,12 +567,13 @@ function toggle(){
   });
 }
 async function seek(target,play=false,exact=false,remember=true){
-  const at=exact?textMap.boundary(target):textMap.word(target);
+  const at=exact?textMap.position(target):textMap.word(target);
   const previous=pos();
+  if(at===selected.size&&active())await stop();
   if(active())await restart(at,play);
   else{
     onPlayback(await api(base+"/position","PUT",{book_id:selected.id,current_byte:at}));
-    if(play)await start();
+    if(play&&at<selected.size)await start();
   }
   if(remember&&previous!==at)returnByte=previous;
   Object.assign(profile(selected),{listened:Date.now(),place:at});
@@ -639,14 +647,19 @@ $("fav").onclick=()=>{
   prefs.favorites=prefs.favorites.includes(key)?prefs.favorites.filter(k=>k!==key):[key,...prefs.favorites];
   persist();shelf();render();
 };
-function refreshMarks(){persist();shelf();render();}
+function saveBookmark(action,done){
+  pendingWrite=pendingWrite.then(()=>savePrefs(action)).then(result=>{
+    if(result.error==="limit")throw Error("Bookmark limit reached. Remove an old bookmark first.");
+    if(result.error==="exists")throw Error("A bookmark already exists here. Its notes were kept.");
+    if(result.error==="missing"&&action.type!=="edit")throw Error("Another window already removed this bookmark.");
+    shelf();render();
+    done(result);
+  }).catch(report);
+  return pendingWrite;
+}
 function removeMark(mark){
-  const i=prefs.marks.indexOf(mark);
-  if(i<0){shelf();return;}
-  prefs.marks.splice(i,1);refreshMarks();
-  notice("Bookmark removed",false,()=>{
-    if(prefs.marks.length>=100||prefs.marks.some(m=>m.key===mark.key&&m.byte===mark.byte))return;
-    prefs.marks.splice(i,0,mark);refreshMarks();
+  saveBookmark({type:"remove",mark},({undo})=>{
+    notice("Bookmark removed",false,()=>saveBookmark(undo,()=>notice("Bookmark restored")));
   });
 }
 function editBookmark(mark){
@@ -654,11 +667,25 @@ function editBookmark(mark){
   const name=mark.name||"", note=mark.note||"";
   $("markName").value=name;
   $("markNote").value=note;
-  $("editMark").onsubmit=e=>{
+  const save=$("editMark").querySelector(".primary");
+  save.textContent="Save bookmark";
+  let restore=false;
+  $("editMark").onsubmit=async e=>{
     e.preventDefault();
-    if($("markName").value!==name)mark.name=$("markName").value.trim();
-    if($("markNote").value!==note)mark.note=$("markNote").value.trim();
-    panel.close();refreshMarks();
+    const fields={};
+    if($("markName").value!==name)fields.name=$("markName").value.trim();
+    if($("markNote").value!==note)fields.note=$("markNote").value.trim();
+    save.disabled=true;
+    await saveBookmark({type:restore?"add":"edit",mark,fields},result=>{
+      if(result.error==="missing"){
+        restore=true;
+        $("error").textContent="Another window removed this bookmark. Copy your draft or restore the bookmark to save it.";
+        save.textContent="Restore bookmark";
+        return;
+      }
+      panel.close();
+    });
+    save.disabled=false;
   };
   showPanel("editMark","Edit bookmark");
   $("markName").focus();
@@ -666,10 +693,8 @@ function editBookmark(mark){
 $("mark").onclick=()=>{
   const mark=prefs.marks.find(m=>m.key===selected.key&&m.byte===pos());
   if(mark)return removeMark(mark);
-  if(prefs.marks.length>=100){notice("Bookmark limit reached. Remove an old bookmark first.");return;}
   const label=chapters[chapterIndex()].title+" · ≈ "+clock(estimate()*textMap.fraction(pos()))+" — “"+textMap.excerpt(pos(),78)+"”";
-  prefs.marks.unshift({key:selected.key,byte:pos(),label});
-  refreshMarks();notice("Bookmark saved");
+  saveBookmark({type:"add",mark:{key:selected.key,byte:pos(),label}},()=>notice("Bookmark saved"));
 };
 function choosePage(p) {
   page=p;setFilter("all");$("search").value="";showReader(false);shelf();
@@ -877,11 +902,11 @@ $("add").onsubmit=e=>{
   });
 };
 // The original import and its content key never change when editing a cover.
-let draft, draftImage, coverJob=0;
+let draft, originalBook, draftImage, coverJob=0;
 function clearDraft(){
   coverJob++;
   if(draftImage && draft?.art)URL.revokeObjectURL(draft.art);
-  draftImage=undefined;draft=null;
+  draftImage=undefined;draft=null;originalBook=null;
 }
 function paintDraft(){
   draft.title=$("editTitle").value.trim()||"Untitled";
@@ -892,7 +917,8 @@ function paintDraft(){
 }
 $("editBook").onclick=()=>{
   clearDraft();
-  draft={...(preview||selected)};
+  originalBook={...(preview||selected)};
+  draft={...originalBook};
   $("editTitle").value=draft.title;$("editAuthor").value=draft.author;
   $("design").value=draft.design;$("palette").value=draft.palette;
   $("imageFile").value="";
@@ -936,7 +962,7 @@ $("edit").onsubmit=e=>{
   e.preventDefault();
   if(!$("editTitle").value.trim()){$("error").textContent="Enter a title.";return;}
   command(async()=>{
-    const item=draft, image=draftImage;
+    const item=draft, image=draftImage, changes=bookChanges(originalBook,item);
     const b=books.find(v=>v.key===item.key);
     if(image!==undefined){
       await api("/library/cover?key="+b.key,image?"PUT":"DELETE",image||undefined);
@@ -944,9 +970,8 @@ $("edit").onsubmit=e=>{
       b.art=image?URL.createObjectURL(image):null;
       b.hasCover=!!image;
     }
-    const {title,author,design,palette}=item;
-    Object.assign(profile(b),{title,author,design,palette});
-    Object.assign(b,{title,author,design,palette});
+    Object.assign(profile(b),changes);
+    Object.assign(b,changes);
     displayBook(selected);shelf();await persist();panel.close();
   });
 };

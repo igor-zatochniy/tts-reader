@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -121,6 +122,43 @@ func TestPreferencesRejectInvalidCollectionsBeforeWriting(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(api.shelf.dir, preferencesBackup)); !os.IsNotExist(err) {
 		t.Fatal("invalid PUT rotated the backup")
+	}
+}
+
+func TestBookmarkLimitPreservesExistingProfiles(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	body := func(n int) string {
+		marks := make([]string, n)
+		for i := range n {
+			marks[i] = fmt.Sprintf(`{"key":"book","byte":%d}`, i)
+		}
+		return `{"marks":[` + strings.Join(marks, ",") + `]}`
+	}
+	full := preferencesRequest(t, api, "PUT", "", body(100))
+	if full.Code != 204 {
+		t.Fatal(full.Code)
+	}
+	tag := full.Header().Get("ETag")
+	assertErrorCode(t, preferencesRequest(t, api, "PUT", tag, body(101)), 422, "bookmark_limit")
+	if saved := preferencesRequest(t, api, "GET", "", ""); saved.Header().Get("ETag") != tag {
+		t.Fatal("rejected add changed the stored bookmarks")
+	}
+	if err := os.WriteFile(filepath.Join(api.shelf.dir, preferencesFile), []byte(body(102)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := preferencesRequest(t, api, "GET", "", "")
+	if strings.TrimSpace(legacy.Body.String()) != body(102) {
+		t.Fatal("legacy bookmarks lost")
+	}
+	tag = legacy.Header().Get("ETag")
+	assertErrorCode(t, preferencesRequest(t, api, "PUT", tag, body(103)), 422, "bookmark_limit")
+	for _, n := range []int{102, 101, 100} {
+		res := preferencesRequest(t, api, "PUT", tag, body(n))
+		if res.Code != 204 {
+			t.Fatalf("cannot keep %d existing bookmarks: %d", n, res.Code)
+		}
+		tag = res.Header().Get("ETag")
 	}
 }
 

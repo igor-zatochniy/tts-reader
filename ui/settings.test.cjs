@@ -1,11 +1,46 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {mergeSettings,equalValues}=require("./assets/settings.js");
+const {mergeSettings,equalValues,changeBookmark,bookChanges}=require("./assets/settings.js");
 
 const mark=(byte,extra)=>({key:"book",byte,label:"at "+byte,...extra});
 const base={theme:"light",sort:"recent",marks:[mark(2),mark(1)],favorites:["a","b"],finished:[],recent:["a","b","c"],
   profiles:{a:{title:"A",rate:0},b:{title:"B"}}};
 const change=fields=>({...structuredClone(base),...fields});
+
+test("undo restores the exact bookmark removed after a stale write",()=>{
+  const fresh=mark(2,{note:"Keep this new note."});
+  const saved=[mark(3),fresh,mark(1)];
+  const deleted=changeBookmark(saved,{type:"remove",mark:mark(2)});
+  assert.deepEqual(deleted.marks,[mark(3),mark(1)]);
+  assert.deepEqual(changeBookmark(deleted.marks,deleted.undo).marks,saved);
+  assert.deepEqual(changeBookmark(saved,deleted.undo).error,"exists");
+});
+
+test("a deleted bookmark needs explicit restoration of the user's draft",()=>{
+  const request={type:"edit",mark:mark(2),fields:{note:"draft"}};
+  assert.equal(changeBookmark([mark(1)],request).error,"missing");
+  const restored=changeBookmark([mark(1)],{...request,type:"add"});
+  assert.deepEqual(restored.marks,[mark(2,{note:"draft"}),mark(1)]);
+  const updated=changeBookmark([mark(2,{name:"name from disk"})],request);
+  assert.deepEqual(updated.marks,[mark(2,{name:"name from disk",note:"draft"})]);
+});
+
+test("a stale addition cannot displace the hundredth bookmark or block edits",()=>{
+  const initial=Array.from({length:99},(_,i)=>mark(i));
+  const saved=changeBookmark(initial,{type:"add",mark:mark(100)}).marks;
+  assert.equal(saved.length,100);
+  assert.equal(changeBookmark(saved,{type:"add",mark:mark(101)}).error,"limit");
+  assert.equal(changeBookmark(saved,{type:"edit",mark:mark(100),fields:{note:"new"}}).marks[0].note,"new");
+  assert.equal(initial.length,99);
+});
+
+test("editing an imported author's name leaves an unsaved default title alone",()=>{
+  const initial={title:"Old title",author:"",design:0,palette:4,key:"book"};
+  const changes=bookChanges(initial,{...initial,author:"New author",key:"ignored"});
+  assert.deepEqual(changes,{author:"New author"});
+  const merged=mergeSettings({profiles:{a:{}}},{profiles:{a:changes}},{profiles:{a:{title:"New title"}}});
+  assert.deepEqual(merged.profiles.a,{title:"New title",author:"New author"});
+});
 
 test("bookmarks added in both windows survive",()=>{
   const mine=change({marks:[mark(3),...base.marks]}), theirs=change({marks:[mark(4),...base.marks]});

@@ -102,6 +102,33 @@ func TestDamagedClassicIsRestored(t *testing.T) {
 	}
 }
 
+func TestLibraryKeepsAnExactEndBookmark(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("HOME", cache)
+	api := newTestLocalAPI(t, nil)
+	api.store = book.NewStore()
+	api.shelf.dir = t.TempDir()
+	var item struct{ ID string }
+	rec := performJSON(t, api.Routes(), "POST", "/library/open?key="+order[0], nil)
+	decodeJSON(t, rec, &item)
+	b, ok := api.store.Get(item.ID)
+	if !ok {
+		t.Fatal("book not open")
+	}
+	if err := progress.SaveBook(b, b.Size); err != nil {
+		t.Fatal(err)
+	}
+	books, err := api.shelf.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := books[0].Position; got != b.Size {
+		t.Fatalf("end position = %d, want %d", got, b.Size)
+	}
+}
+
 func TestDamagedPlaceDoesNotBlockTheBook(t *testing.T) {
 	api := newTestLocalAPI(t, nil)
 	api.shelf.dir = t.TempDir()

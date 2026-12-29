@@ -183,7 +183,7 @@ func (l *library) list() ([]edition, error) {
 		// Каталог лише відображає позицію. Перед запуском менеджер повторно перевіряє її під lease.
 		data, err := progress.ReadFile(book.DefaultProgressPath(l.path(it.Key)))
 		var p progress.Progress
-		if err == nil && json.Unmarshal(data, &p) == nil && p.Version == progress.Version && p.PositionUnit == progress.Unit && p.BookFingerprint == it.Key && p.BookSize == it.Size && p.LastPosition > 0 && p.LastPosition < it.Size {
+		if err == nil && json.Unmarshal(data, &p) == nil && p.Version == progress.Version && p.PositionUnit == progress.Unit && p.BookFingerprint == it.Key && p.BookSize == it.Size && p.LastPosition > 0 && p.LastPosition <= it.Size {
 			it.Position = p.LastPosition
 		}
 	}

@@ -5,6 +5,37 @@ const TextMap=require("./assets/navigation.js");
 const encode=text=>new TextEncoder().encode(text);
 const map=text=>new TextMap(text,encode(text));
 
+test("exact positions preserve EOF without changing seekable word boundaries",()=>{
+  for(const text of ["The end.","Кінець 📚"]){
+    const book=map(text), end=book.bytes.length;
+    assert.equal(book.position(end),end);
+    assert.equal(book.fraction(book.position(end)),1);
+    assert.ok(book.word(end)<end);
+    assert.equal(book.position(end-1),book.boundary(end-1));
+  }
+});
+
+test("a sentence can start more than 8192 bytes before the visible page",()=>{
+  const prefix="This is a sentence. ".repeat(250);
+  const line="We took "+"many ".repeat(2320)+"steps. ";
+  const book=map(prefix+line+"The end.");
+  const page3=book.pageBoundary(book.pageBoundary(7200)+7200);
+  assert.ok(page3>prefix.length+8192);
+  assert.equal(book.sentence(page3),prefix.length);
+  assert.equal(book.sentence(page3,-1),prefix.length-20);
+  assert.equal(book.sentence(prefix.length,1),prefix.length+line.length);
+  const utf=map("Вступ. Слово "+"слово ".repeat(4000)+"Кінець.");
+  assert.equal(utf.sentence(36000),encode("Вступ. ").length);
+});
+
+test("English ordinal chapter headings continue past the twelfth",()=>{
+  const names="Eleventh Twelfth Thirteenth Fourteenth Fifteenth Sixteenth Seventeenth Eighteenth Nineteenth Twentieth Twenty-first Twenty-second Thirtieth".split(" ");
+  for(const article of ["","the "]){
+    const titles=names.map(name=>"Chapter "+article+name);
+    assert.deepEqual(TextMap.findHeadings(titles.join("\nA tale.\n")).map(h=>h.title),titles);
+  }
+});
+
 test("sentences and paragraphs use UTF-8 byte positions",()=>{
   const first="Їжак 🦔 біжить. ", second="Ще одне речення.\r\n\r\n";
   const text=first+second+"  Розділ 2.\nОстанній абзац.";

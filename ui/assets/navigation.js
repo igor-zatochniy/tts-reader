@@ -21,7 +21,8 @@ function sentenceContinues(text,next){
 }
 
 const ordinals="one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))?|"+
-  "(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last)|"+
+  "(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|last|"+
+  "(?:twent|thirt|fort|fift|sixt|sevent|eight|ninet)(?:ieth|y[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)))|"+
   // Ukrainian and Russian ordinals, one or two words: перший, двадцять друга, двадцать первая.
   "(?:(?:двадцять|тридцять|сорок|п[’'ʼ]ятдесят|двадцать|тридцать|пятьдесят) )?(?:перш|друг|трет|четверт|п[’'ʼ]ят|шост|сьом|восьм|дев[’'ʼ]ят|десят|(?:оди|два|три|чотир|п[’'ʼ]ят|шіст|сім|вісім|дев[’'ʼ]ят)надцят|двадцят|тридцят|"+
   "перв|втор|четвёрт|пят|шест|седьм|девят|(?:один|две|три|четыр|пят|шест|сем|восем|девят)надцат|двадцат|тридцат)(?:ий|ій|а|я|ый|ой|ая|ья)|остання|останній|последняя";
@@ -85,6 +86,11 @@ class TextMap {
     while(i>0 && (this.bytes[i]&192)===128)i--;
     return i;
   }
+  // An exact saved place can be just past the final character. A word or
+  // sentence lookup still needs the start of an actual UTF-8 character.
+  position(byte){
+    return byte===this.bytes.length?byte:this.boundary(byte);
+  }
   word(byte){
     const at=this.boundary(byte);
     if(at===0)return 0;
@@ -133,13 +139,21 @@ class TextMap {
     }
     return result;
   }
-  sentence(byte,delta=0){
+  sentence(byte,delta=0,localOnly=false){
     const at=this.boundary(byte);
-    const start=this.word(Math.max(0,at-8192));
-    const end=at+8192>=this.bytes.length?this.bytes.length:this.boundary(at+8192);
-    const list=this.sentences(start,end).filter(s=>s.word<s.end);
-    const i=Math.max(0,list.findLastIndex(s=>s.word<=at));
-    return list[Math.max(0,Math.min(list.length-1,i+delta))]?.word??at;
+    // The first segment of a partial window may be the middle of a sentence.
+    // Grow only the missing side until we see a real break or the book edge.
+    let left=8192,right=8192;
+    for(;;){
+      const start=Math.min(at,this.word(Math.max(0,at-left)));
+      const end=at+right>=this.bytes.length?this.bytes.length:this.boundary(at+right);
+      const list=this.sentences(start,end).filter(s=>s.word<s.end);
+      const i=Math.max(0,list.findLastIndex(s=>s.word<=at));
+      const target=i+delta;
+      if(!localOnly&&start>0&&target<=0){left*=2;continue;}
+      if(!localOnly&&end<this.bytes.length&&target>=list.length){right*=2;continue;}
+      return list[Math.max(0,Math.min(list.length-1,target))]?.word??at;
+    }
   }
   // Split before the sentence crossing the page edge. Bound the adjustment
   // so that even one long sentence or a run of spaces cannot stall paging.
@@ -148,7 +162,7 @@ class TextMap {
     if(byte>=this.bytes.length)return this.bytes.length;
     const word=this.word(byte);
     if(word-byte>1800)return this.boundary(byte);
-    const start=this.sentence(word);
+    const start=this.sentence(word,0,true);
     return Math.abs(start-byte)<=1800?start:word;
   }
   paragraph(byte,delta){

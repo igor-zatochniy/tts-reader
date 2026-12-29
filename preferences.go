@@ -19,11 +19,13 @@ const (
 	preferencesFile    = "preferences.json"
 	preferencesBackup  = "preferences.backup.json"
 	preferencesDamaged = "preferences.damaged.json"
+	bookmarkLimit      = 100
 )
 
 var (
 	errPreferencesChanged = errors.New("preferences changed since they were read")
 	errPreferencesBusy    = errors.New("preferences are being saved by another window")
+	errBookmarkLimit      = errors.New("bookmark limit reached")
 )
 
 // savedPreferences — те, що бачить панель. tag описує саме файл на диску, навіть
@@ -124,6 +126,16 @@ func (l *library) readPreferences() (savedPreferences, error) {
 	return saved, nil
 }
 
+func bookmarkCount(data []byte) int {
+	var prefs struct {
+		Marks []json.RawMessage `json:"marks"`
+	}
+	if json.Unmarshal(data, &prefs) != nil {
+		return 0
+	}
+	return len(prefs.Marks)
+}
+
 // writePreferences замінює лише ту версію, яку панель справді бачила. Lease охоплює
 // перевірку й запис, бо друге вікно може належати іншому процесу.
 func (l *library) writePreferences(data []byte, expected string) (string, error) {
@@ -154,6 +166,17 @@ func (l *library) writePreferences(data []byte, expected string) (string, error)
 	}
 	if tag != expected {
 		return "", errPreferencesChanged
+	}
+	// У старих версіях дві вкладки могли перевищити ліміт. Залишаємо
+	// такі закладки доступними для редагування й видалення.
+	if n := bookmarkCount(data); n > bookmarkLimit {
+		saved, err := l.readPreferences()
+		if err != nil {
+			return "", err
+		}
+		if n > bookmarkCount(saved.data) {
+			return "", errBookmarkLimit
+		}
 	}
 	if !missing && !bytes.Equal(current, data) {
 		keep := preferencesBackup
@@ -195,6 +218,8 @@ func (l *library) preferences(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errPreferencesChanged):
 		writeError(w, http.StatusPreconditionFailed, "preferences_changed", "Another window saved newer settings.")
+	case errors.Is(err, errBookmarkLimit):
+		writeError(w, http.StatusUnprocessableEntity, "bookmark_limit", "Remove a bookmark before adding another one.")
 	case errors.Is(err, errPreferencesBusy):
 		writeError(w, http.StatusServiceUnavailable, "preferences_busy", "Another window is saving settings.")
 	case err != nil:
