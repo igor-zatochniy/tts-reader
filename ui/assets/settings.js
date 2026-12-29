@@ -54,7 +54,8 @@ function mergeSettings(base,mine,theirs){
   for(const key of ["favorites","finished","recent"])result[key]=mergeItems(base[key],mine[key],theirs[key],v=>v);
   result.marks=mergeItems(base.marks,mine.marks,theirs.marks,m=>m.key+":"+m.byte,mergeBookmark);
   result.profiles=mergeProfiles(...[base,mine,theirs].map(v=>isObject(v.profiles)?v.profiles:{}));
-  return result;
+  // Editing a bookmark from another window must not change the saved snapshot.
+  return structuredClone(result);
 }
 
 if(typeof module!=="undefined")module.exports={mergeSettings,equalValues};
