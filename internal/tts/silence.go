@@ -2,6 +2,7 @@ package tts
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"time"
 	"unicode"
@@ -9,6 +10,10 @@ import (
 
 // ErrSilent означає, що голос завершив фрагмент, майже нічого не вимовивши.
 var ErrSilent = errors.New("voice did not speak the text")
+
+// ErrIncomplete means a provider stopped inside a passage. Unlike SAPI's
+// silence heuristic it must never be treated as a completed passage.
+var ErrIncomplete = fmt.Errorf("incomplete passage: %w", ErrSilent)
 
 const (
 	// MinJudgedLetters — коротші фрагменти (заголовок, «Так.») ні про що не свідчать.

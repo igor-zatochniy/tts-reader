@@ -1535,6 +1535,62 @@ func TestTransientWordNeverReplacesSavedPosition(t *testing.T) {
 	}
 }
 
+func TestResumeChecksBookAndVoiceTogether(t *testing.T) {
+	voice := &trackedTestVoice{started: make(chan struct{})}
+	m := NewManager(func(tts.Config) tts.Engine { return voice }, time.Second, NewEventBroker())
+	b := mustBook(t, writeTempBook(t, "Текст для перевірки."))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer m.Stop(ctx)
+	const id = "chirp:uk:Kore"
+	if _, err := m.Start(b, StartRequest{BookID: b.ID, Voice: id}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-voice.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := m.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []ResumeSelection{{BookID: "another", Voice: id}, {BookID: b.ID}, {BookID: b.ID, Voice: "supertonic:uk:F1"}} {
+		if s, err := m.ResumeFor(req); err == nil || s.State != Paused || !voice.paused {
+			t.Fatalf("resumed without matching approval: %+v", s)
+		}
+	}
+	if s, err := m.ResumeFor(ResumeSelection{BookID: b.ID, Voice: id}); err != nil || s.State != Playing || voice.paused {
+		t.Fatalf("approved resume: %+v %v", s, err)
+	}
+}
+
+type interruptedVoice struct{ trackedTestVoice }
+
+func (*interruptedVoice) SpeakTracked(context.Context, string, func(int)) error {
+	return tts.ErrIncomplete
+}
+
+func TestIncompletePassageNeverAdvances(t *testing.T) {
+	m := NewManager(func(tts.Config) tts.Engine { return &interruptedVoice{} }, time.Second, NewEventBroker())
+	prefix := "Вступ. "
+	b := mustBook(t, writeTempBook(t, prefix+strings.Repeat("слово ", 60)+"МАРКЕР. "+strings.Repeat("Далі. ", 30)))
+	start := int64(len(prefix))
+	if _, err := m.SetPosition(b, start); err != nil {
+		t.Fatal(err)
+	}
+	size := 400
+	if _, err := m.Start(b, StartRequest{BookID: b.ID, ChunkSize: &size}); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); m.Snapshot().State == Playing && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	if s := m.Snapshot(); s.State != Failed || s.CurrentByte != start || s.ErrorCode != "voice_silent" {
+		t.Fatalf("unexpected progress: %+v", s)
+	}
+	assertSavedPosition(t, b.SaveFile, start)
+}
+
 // languageVoice читає лише латиницю, а решту мовчки пропускає, як голос Windows.
 type languageVoice struct{ trackedTestVoice }
 

@@ -26,6 +26,7 @@ let pendingWrite = Promise.resolve();
 let syncedPrefs = null, prefsTag = null, repairPrefs = false;
 let textMap, returnByte=null, skipBatch=null, dragRange=null, warming=false, compact=false;
 let defaultSpeech, voiceNames, sampleRequest, lastSample, measuredSpeed=0;
+let activeVoice="",loadingVoices=false;
 const bindings=["#80354b","#21554e","#51406d","#284e74","#8c422e"];
 function profile(b){
   const p=prefs.profiles[b.key];
@@ -396,7 +397,7 @@ function render(){
   const saved=prefs.marks.some(m=>m.key===selected.key&&m.byte===pos());
   $("mark").setAttribute("aria-pressed",saved);
   buttonLabel("mark",saved?"Remove bookmark":"Save bookmark");
-  $("rateLabel").textContent=prefs.voice.startsWith("chirp:")?"Online":rates[prefs.rate];
+  $("rateLabel").textContent=(active()?activeVoice:prefs.voice).startsWith("chirp:")?"Online":rates[prefs.rate];
   $("volume").value=prefs.volume;
   paintRange($("volume"));
   $("mute").replaceChildren(icon(prefs.volume?"volume-2":"volume-x"));
@@ -434,7 +435,8 @@ async function openBook(b){
   indexText(opened.text);
   state="stopped"; spoken=0;preview=null;returnByte=null;warming=false;
   dragging=false;dragRange=null;miniLine=null;
-  if(snapshot.book_id===b.id){state=snapshot.state;b.position=state==="finished"?0:snapshot.current_byte;spoken=snapshot.spoken_byte||0;}
+  activeVoice="";
+  if(snapshot.book_id===b.id){state=snapshot.state;activeVoice=snapshot.voice||"";b.position=state==="finished"?0:snapshot.current_byte;spoken=snapshot.spoken_byte||0;}
   if(opened.recovered)await restorePlace(b,settings.place);
   displayBook(b);
   $("passage").replaceChildren();
@@ -493,6 +495,7 @@ function onPlayback(s){
   if(!selected || s.book_id!==selected.id)return;
   const before=state, wasVisible=inFilter(selected);
   state=s.state;
+  activeVoice=s.voice||"";
   if(before!==state)lastSample=null;
   if(state==="playing"&&before!=="playing"&&before!=="paused")warming=true;
   if(state!=="playing"&&state!=="paused")warming=false;
@@ -542,11 +545,23 @@ function wordProgress(s){
 async function stop(){
   onPlayback(await api(base+"/stop","POST"));
 }
-function speechParams(options=prefs){
-  if(options.voice.startsWith("chirp:")&&!cloudBooks.has(selected.key)){
+function checkCloudPermission(voice){
+  if(voice.startsWith("chirp:")&&!cloudBooks.has(selected.key)){
     chooseVoice();
+    setVoice(voice);
     throw Error("Allow online reading for this book, then apply and press Play.");
   }
+}
+async function resumeReading(){
+  // Another window can change the paused voice independently of our preferences.
+  const current=await api(base);
+  if(current.book_id!==selected.id||current.state!=="paused")return;
+  const voice=current.voice||"";
+  checkCloudPermission(voice);
+  onPlayback(await api("/library/resume","POST",{book_id:selected.id,voice}));
+}
+function speechParams(options=prefs){
+  checkCloudPermission(options.voice);
   return {book_id:selected.id,voice:options.voice,rate:options.rate,volume:options.volume,chunk_size:options.chunk};
 }
 async function start(){
@@ -565,7 +580,7 @@ async function listen(){
   const last=profile(selected).listened;
   if(prefs.recap&&last&&Date.now()-last>=1800000&&pos()>0&&state!=="finished"){
     await seek(textMap.sentence(pos(),-1),true,true);
-  }else if(state==="paused")onPlayback(await api(base+"/resume","POST"));
+  }else if(state==="paused")await resumeReading();
   else await start();
 }
 function toggle(){
@@ -798,7 +813,7 @@ $("about").onclick=async()=>{
 const cloudBooks=new Set();
 function chosenVoice(){
   const id=$("voice").value;
-  if($("engine").value!=="windows"&&!id)throw Error("Wait for the voice list and try again.");
+  if($("engine").value!=="windows"&&!id)throw Error(loadingVoices?"Loading voices…":"Reload the voice list and try again.");
   if(id.startsWith("chirp:")){
     if(!$("cloudConsent").checked)throw Error("Allow Google to read this book or choose an offline voice.");
     cloudBooks.add(selected.key);
@@ -839,10 +854,11 @@ $("cloudConsent").onchange=()=>{
   if($("cloudConsent").checked)return;
   cloudBooks.delete(selected.key);
   sampleRequest?.abort();
-  if(active()&&prefs.voice.startsWith("chirp:"))stop().catch(report);
+  if(active()&&activeVoice.startsWith("chirp:"))stop().catch(report);
 };
 function chooseVoice(){
-  setVoice(prefs.voice);
+  if(!voiceNames)loadVoices();
+  setVoice(active()?activeVoice:prefs.voice);
   $("cloudConsent").checked=cloudBooks.has(selected.key);
   $("rate").value=prefs.rate;
   $("vol").value=prefs.volume;
@@ -853,7 +869,8 @@ function chooseVoice(){
 $("voiceButton").onclick=$("speaking").onclick=chooseVoice;
 async function adjust(opts) {
   if(volumeUpdate)await volumeUpdate;
-  const changed=["chunk","rate","voice"].some(k=>Object.hasOwn(opts,k)&&opts[k]!==prefs[k]);
+  const changed=["chunk","rate","voice"].some(k=>Object.hasOwn(opts,k)&&opts[k]!==prefs[k])||
+    (active()&&Object.hasOwn(opts,"voice")&&opts.voice!==activeVoice);
   if(changed&&active())await restart(undefined,false,{...prefs,...opts});
   else if(active()&&opts.volume!==prefs.volume)await api("/library/volume","PUT",{volume:opts.volume});
   if(changed)measuredSpeed=0;
@@ -869,12 +886,12 @@ $("testVoice").onclick=()=>command(async()=>{
   try{
     if(resume)onPlayback(await api(base+"/pause","POST"));
     await api("/library/preview","POST",{voice,rate:+$("rate").value,volume:+$("vol").value,
-      sample:textMap.excerpt(pos(),72)},request.signal);
+      sample:textMap.preview(pos())},request.signal);
   }catch(e){if(e.name!=="AbortError")throw e;}
   finally{
     sampleRequest=null;
     $("testVoice").replaceChildren(icon("headphones"),document.createTextNode("Preview voice"));
-    if(resume&&state==="paused")onPlayback(await api(base+"/resume","POST"));
+    if(resume&&state==="paused")await resumeReading();
   }
 });
 $("apply").onclick=()=>command(()=>adjust({voice:chosenVoice(),rate:+$("rate").value,volume:+$("vol").value,chunk:+$("chunk").value}));
@@ -906,12 +923,27 @@ $("mute").onclick=()=>command(()=>{
   return adjust({volume:prefs.volume?0:lastVolume});
 });
 async function loadVoices(){
-  const response=await api("/api/v1/voices");
-  voiceNames=new Set(response.voices.map(v=>v.name));
-  if(!voiceNames.has(prefs.voice))prefs.voice="";
-  if(panel.open&&!$("options").hidden)showVoices(prefs.voice);
-  else setVoice(prefs.voice);
+  if(loadingVoices)return;
+  loadingVoices=true;
+  $("retryVoices").disabled=true;
+  try{
+    const response=await api("/api/v1/voices");
+    voiceNames=new Set(response.voices.map(v=>v.name));
+    if(!voiceNames.has(prefs.voice))prefs.voice="";
+    $("retryVoices").hidden=true;
+    if(panel.open&&!$("options").hidden){
+      showVoices(active()?activeVoice:prefs.voice);
+      $("error").textContent="";
+    }else setVoice(prefs.voice);
+  }catch{
+    $("retryVoices").hidden=false;
+    report(Error("Voice list unavailable. Reload voices or use the Windows default."));
+  }finally{
+    loadingVoices=false;
+    $("retryVoices").disabled=false;
+  }
 }
+$("retryVoices").onclick=loadVoices;
 let pendingFile;
 function inputMode(file) {
   $("fileTab").setAttribute("aria-pressed",file);
@@ -1290,6 +1322,6 @@ async function init(){
   if(repairPrefs)persist();
   $("upload").disabled=false;
   subscribe();
-  loadVoices().catch(()=>notice("Voice list unavailable. Using the Windows default."));
+  loadVoices();
 }
 init().catch(e=>{$("mode").textContent="Library unavailable";report(e);});

@@ -433,14 +433,25 @@ func (m *PlaybackManager) startLocked(opCtx context.Context, book bookpkg.Book, 
 }
 
 func (m *PlaybackManager) Pause() (PlaybackSnapshot, error) {
-	return m.changePause(Playing, Paused, "playback.paused", ErrNotPlaying)
+	return m.changePause(Playing, Paused, "playback.paused", ErrNotPlaying, nil)
 }
 
 func (m *PlaybackManager) Resume() (PlaybackSnapshot, error) {
-	return m.changePause(Paused, Playing, "playback.resumed", ErrNotPaused)
+	return m.changePause(Paused, Playing, "playback.resumed", ErrNotPaused, nil)
 }
 
-func (m *PlaybackManager) changePause(from, to, event string, invalid error) (PlaybackSnapshot, error) {
+// ResumeSelection binds a window's permission to the exact book and voice
+// it checked. A different window can change either while the dialog is open.
+type ResumeSelection struct {
+	BookID string `json:"book_id"`
+	Voice  string `json:"voice"`
+}
+
+func (m *PlaybackManager) ResumeFor(selection ResumeSelection) (PlaybackSnapshot, error) {
+	return m.changePause(Paused, Playing, "playback.resumed", ErrNotPaused, &selection)
+}
+
+func (m *PlaybackManager) changePause(from, to, event string, invalid error, expected *ResumeSelection) (PlaybackSnapshot, error) {
 	m.controlMu.Lock()
 	defer m.controlMu.Unlock()
 	m.mu.Lock()
@@ -451,6 +462,9 @@ func (m *PlaybackManager) changePause(from, to, event string, invalid error) (Pl
 	session := m.active
 	if m.state != from || session == nil {
 		return m.snapshotLocked(), invalid
+	}
+	if expected != nil && (m.book.ID != expected.BookID || m.voice != expected.Voice) {
+		return m.snapshotLocked(), ErrNotPaused
 	}
 	if live, ok := session.engine.(tts.LiveEngine); ok && !session.coldPause {
 		// Не тримаємо mu, поки Windows підтверджує команду.
@@ -768,7 +782,7 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 		} else {
 			err = session.engine.Speak(session.ctx, chunk.Text)
 		}
-		if err == nil || errors.Is(err, tts.ErrSilent) {
+		if err == nil || (errors.Is(err, tts.ErrSilent) && !errors.Is(err, tts.ErrIncomplete)) {
 			if quiet.note(chunk.StartByte, tts.Letters(chunk.Text), err != nil) {
 				return sessionResult{state: Failed, position: quiet.start, err: err}
 			}

@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"github.com/igor-zatochniy/tts-reader/internal/tts"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
+
+	"github.com/igor-zatochniy/tts-reader/internal/tts"
 )
 
 type fakeSource func(context.Context, string) ([]byte, error)
@@ -87,6 +92,102 @@ func TestNeuralTimeoutAndSilence(t *testing.T) {
 	}
 }
 
+func TestNeuralWordStarts(t *testing.T) {
+	for _, text := range []string{"Электрификация железнодорожного транспорта", "Олена\u00a0розгорнула книжку.\nДобрий вечір!", strings.Repeat("я", 350) + " слово"} {
+		offsets := wordOffsets(text)
+		if len(offsets) != utf8.RuneCountInString(text) {
+			t.Fatal("rune count")
+		}
+		n := 0
+		for i, r := range text {
+			if !strings.ContainsRune(" \n\u00a0", r) {
+				start := strings.LastIndexAny(text[:i], " \n\u00a0")
+				if start < 0 {
+					start = 0
+				} else {
+					_, width := utf8.DecodeRuneInString(text[start:])
+					start += width
+				}
+				if offsets[n] != start {
+					t.Fatalf("rune %d: got byte %d, want %d", n, offsets[n], start)
+				}
+			}
+			n++
+		}
+	}
+}
+
+func TestNeuralIncompletePartIsFatal(t *testing.T) {
+	v := newNeural(nil, tts.Config{TTSTimeout: time.Second})
+	defer v.Close()
+	v.source = fakeSource(func(_ context.Context, text string) ([]byte, error) {
+		if utf8.RuneCountInString(text) > 300 {
+			t.Fatal("unsplit text")
+		}
+		return make([]byte, 100), nil
+	})
+	if err := v.Speak(t.Context(), strings.Repeat("слово ", 60)+"МАРКЕР."); !errors.Is(err, tts.ErrIncomplete) {
+		t.Fatalf("silence before a second part must prevent a checkpoint: %v", err)
+	}
+}
+
+func TestNeuralPassageBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v := newNeural(nil, tts.Config{TTSTimeout: 300 * time.Millisecond})
+		defer v.Close()
+		v.source = fakeSource(func(context.Context, string) ([]byte, error) {
+			time.Sleep(210 * time.Millisecond)
+			return []byte{100, 0}, nil
+		})
+		v.audio = func([]byte) (audioPlayer, error) { return &testAudio{}, nil }
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- v.Speak(t.Context(), "Раз.") }()
+		time.Sleep(240 * time.Millisecond)
+		if err := v.SetPaused(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		if err := v.SetPaused(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start) - time.Minute; elapsed != 300*time.Millisecond {
+			t.Fatalf("active time %v", elapsed)
+		}
+	})
+}
+
+type instantAudio struct{ testAudio }
+
+func (*instantAudio) IsPlaying() bool { return false }
+
+func TestNeuralBudgetIncludesAllParts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v := newNeural(nil, tts.Config{TTSTimeout: 300 * time.Millisecond})
+		defer v.Close()
+		parts := 0
+		v.source = fakeSource(func(ctx context.Context, _ string) ([]byte, error) {
+			parts++
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(170 * time.Millisecond):
+			}
+			pcm := make([]byte, tts.SampleRate*12)
+			pcm[0] = 100
+			return pcm, nil
+		})
+		v.audio = func([]byte) (audioPlayer, error) { return &instantAudio{}, nil }
+		err := v.Speak(t.Context(), strings.Repeat("слово ", 60))
+		if parts != 2 || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("parts %d, err %v", parts, err)
+		}
+	})
+}
+
 func TestSupertonicOffline(t *testing.T) {
 	if os.Getenv("FOLIO_TEST_SUPERTONIC") != "1" {
 		t.Skip("requires local Supertonic 3 and audio device")
@@ -106,5 +207,21 @@ func TestSupertonicOffline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCLIIdentifiesFailedProvider(t *testing.T) {
+	dir := t.TempDir()
+	b := filepath.Join(dir, "book.txt")
+	mustWriteFile(t, b, "Привіт!")
+	t.Setenv("FOLIO_SUPERTONIC_HOME", dir)
+	t.Setenv("FOLIO_GOOGLE_ACCESS_TOKEN", "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(dir, "missing.json"))
+	for voice, provider := range map[string]string{"supertonic:uk:F1": "Supertonic 3", "chirp:uk:Kore": "Google Chirp 3 HD"} {
+		var out, errOut bytes.Buffer
+		code := runWithOptions([]string{"read", "-book", b, "-save", filepath.Join(dir, "place.json"), "-voice", voice}, &out, &errOut, newSpeaker, false)
+		if code != 1 || !strings.Contains(errOut.String(), provider) || strings.Contains(errOut.String(), "PowerShell") {
+			t.Fatalf("%s: exit %d, stderr %q", voice, code, errOut.String())
+		}
 	}
 }

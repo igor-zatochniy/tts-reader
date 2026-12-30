@@ -5,6 +5,16 @@ const TextMap=require("./assets/navigation.js");
 const encode=text=>new TextEncoder().encode(text);
 const map=text=>new TextMap(text,encode(text));
 
+test("preview at EOF or in trailing whitespace reads the beginning without moving the cursor",()=>{
+  const book=map(" ".repeat(400)+"Початок. Кінець.\r\n\r\n");
+  const end=book.bytes.length;
+  assert.equal(book.preview(end),"Початок. Кінець.");
+  assert.equal(book.preview(end-1),"Початок. Кінець.");
+  assert.equal(book.preview(400+encode("Початок. ").length),"Кінець.");
+  assert.equal(book.position(end),end);
+  assert.equal(Array.from(map("📖".repeat(200)).preview(800)).length,73);
+});
+
 test("exact positions preserve EOF without changing seekable word boundaries",()=>{
   for(const text of ["The end.","Кінець 📚"]){
     const book=map(text), end=book.bytes.length;

@@ -251,7 +251,17 @@ func runWithOptions(args []string, stdout, stderr io.Writer, makeSpeaker tts.Spe
 				return app.persistInterruptedProgress()
 			}
 			pos := app.pos.Load()
-			fmt.Fprintf(stderr, "\n[ПОМИЛКА TTS] PowerShell завершився з помилкою на позиції %d bytes: %v\n", pos, err)
+			engine := "Windows SAPI"
+			if voice, ok := tts.ParseSelection(cfg.Voice); ok {
+				if voice.Provider == tts.Supertonic {
+					engine = "Supertonic 3"
+				} else {
+					engine = "Google Chirp 3 HD"
+				}
+			} else if tts.IsNeural(cfg.Voice) {
+				engine = "TTS"
+			}
+			fmt.Fprintf(stderr, "\n[ПОМИЛКА TTS] %s, позиція %d bytes: %v\n", engine, pos, err)
 			if saveErr := app.saveProgress(pos); saveErr != nil {
 				fmt.Fprintf(stderr, "Помилка: не вдалося зберегти прогрес після збою TTS: %v\n", saveErr)
 			}

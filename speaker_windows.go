@@ -87,6 +87,10 @@ func cleanTTSEnvironment(env []string) []string {
 }
 
 func listVoices(parent context.Context) ([]string, error) {
+	return discoverVoices(parent, 10*time.Second)
+}
+
+func discoverVoices(parent context.Context, timeout time.Duration) ([]string, error) {
 	psScript := "$ErrorActionPreference = 'Stop'; " +
 		"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
 		"Add-Type -AssemblyName System.Speech; " +
@@ -96,25 +100,19 @@ func listVoices(parent context.Context) ([]string, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 
 	var stdout bytes.Buffer
-	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return nil, powerShellCommandError("voice discovery timed out", ctx.Err(), stderr.String())
+	if err := cmd.Run(); err != nil {
+		if parent.Err() != nil {
+			return nil, parent.Err()
 		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		// Neural providers do not depend on the PowerShell SAPI bridge.
+		// A SAPI failure or its own timeout must not hide independent providers.
 		return tts.NeuralVoices(), nil
 	}
 

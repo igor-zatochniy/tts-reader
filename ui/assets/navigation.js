@@ -69,8 +69,10 @@ class TextMap {
     this.decoder=new TextDecoder();
     this.segmenter=new Intl.Segmenter(undefined,{granularity:"sentence"});
     this.points=[0];
+    this.firstWord=0;
     let count=0, start=0, offset=0;
     for(const match of text.matchAll(/\S+/gu)){
+      if(!count&&match.index)this.firstWord=this.encoder.encode(text.slice(0,match.index)).length;
       if(count && count%32===0){
         offset+=this.encoder.encode(text.slice(start,match.index)).length;
         this.points.push(offset);
@@ -122,6 +124,10 @@ class TextMap {
     const text=this.decoder.decode(this.bytes.subarray(at,at+length*4+4)).trim().replace(/\s+/gu," ");
     const letters=Array.from(text);
     return letters.length>length?letters.slice(0,length).join("").trimEnd()+"…":text;
+  }
+  preview(byte){
+    const sample=byte<this.bytes.length?this.excerpt(byte,72):"";
+    return sample||this.excerpt(this.firstWord,72);
   }
   sentences(start,end){
     const result=[], parts=[];

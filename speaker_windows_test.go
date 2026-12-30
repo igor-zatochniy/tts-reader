@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,13 @@ func TestListVoicesHonorsCanceledContext(t *testing.T) {
 	}
 	if elapsed := time.Since(startedAt); elapsed > time.Second {
 		t.Fatalf("voice discovery надто довго обробляв скасований context: %s", elapsed)
+	}
+}
+
+func TestSAPITimeoutKeepsNeuralVoices(t *testing.T) {
+	voices, err := discoverVoices(t.Context(), 0)
+	if err != nil || !slices.Equal(voices, tts.NeuralVoices()) {
+		t.Fatalf("discovery: %v %v", voices, err)
 	}
 }
 

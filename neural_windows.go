@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ebitengine/oto/v3"
@@ -56,17 +57,57 @@ type neuralVoice struct {
 	tts.Engine
 	cfg    tts.Config
 	ctx    context.Context
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	source synthesizer
 	audio  func([]byte) (audioPlayer, error)
 	mu     sync.Mutex
 	paused bool
 	volume int
 	player audioPlayer
+	budget *passageBudget
+}
+
+// One active-time budget spans model startup, synthesis and playback of all
+// parts in a passage. All timer state is protected by neuralVoice.mu.
+type passageBudget struct {
+	remaining time.Duration
+	started   time.Time
+	timer     *time.Timer
+}
+
+func (v *neuralVoice) armLocked() {
+	b := v.budget
+	if b == nil || v.paused || b.timer != nil {
+		return
+	}
+	b.started = time.Now()
+	var timer *time.Timer
+	timer = time.AfterFunc(b.remaining, func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		// A paused or finished passage can still have a queued callback.
+		if b.timer == timer {
+			v.cancel(context.DeadlineExceeded)
+		}
+	})
+	b.timer = timer
+}
+
+func (v *neuralVoice) disarmLocked() {
+	b := v.budget
+	if b == nil || b.timer == nil {
+		return
+	}
+	b.timer.Stop()
+	b.timer = nil
+	b.remaining -= time.Since(b.started)
+	if b.remaining <= 0 {
+		v.cancel(context.DeadlineExceeded)
+	}
 }
 
 func newNeural(base tts.Engine, cfg tts.Config) *neuralVoice {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	volume := 100
 	if cfg.Volume != nil {
 		volume = *cfg.Volume
@@ -102,15 +143,28 @@ func (v *neuralVoice) Speak(ctx context.Context, text string) error {
 
 // Speak calls are serial. Only pause, volume and cancellation can arrive
 // concurrently. Never hold mu across inference, network calls or callbacks.
-func (v *neuralVoice) SpeakTracked(ctx context.Context, text string, word func(int)) error {
+func (v *neuralVoice) SpeakTracked(ctx context.Context, text string, word func(int)) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := v.ctx.Err(); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, v.cancel)
+	stop := context.AfterFunc(ctx, func() { v.cancel(context.Cause(ctx)) })
 	defer stop()
+	v.mu.Lock()
+	v.budget = &passageBudget{remaining: v.cfg.TTSTimeout}
+	v.armLocked()
+	v.mu.Unlock()
+	defer func() {
+		v.mu.Lock()
+		v.disarmLocked()
+		v.budget = nil
+		v.mu.Unlock()
+		if cause := context.Cause(v.ctx); cause != nil {
+			result = cause
+		}
+	}()
 	if v.source == nil {
 		if err := v.open(); err != nil {
 			return err
@@ -122,6 +176,7 @@ func (v *neuralVoice) SpeakTracked(ctx context.Context, text string, word func(i
 	if err != nil {
 		return err
 	}
+	offsets := wordOffsets(text)
 	for {
 		part, err := reader.Next()
 		if err == io.EOF {
@@ -130,20 +185,23 @@ func (v *neuralVoice) SpeakTracked(ctx context.Context, text string, word func(i
 		if err != nil {
 			return err
 		}
+		n := utf8.RuneCountInString(part.Text)
+		positions := offsets[:n]
+		offsets = offsets[n:]
 		if strings.TrimSpace(part.Text) == "" {
 			continue
 		}
 		if err = v.waitReady(); err != nil {
 			return err
 		}
-		pcm, err := v.generate(part.Text)
+		pcm, err := v.source.Synthesize(v.ctx, part.Text)
 		if err != nil {
 			return err
 		}
 		if len(pcm) == 0 || !audible(pcm) || tts.Silent(part.Text, v.cfg.Rate, time.Duration(len(pcm))*time.Second/(2*tts.SampleRate)) {
-			return tts.ErrSilent
+			return tts.ErrIncomplete
 		}
-		if err = v.play(pcm, part, word); err != nil {
+		if err = v.play(pcm, positions, word); err != nil {
 			return err
 		}
 	}
@@ -159,16 +217,19 @@ func audible(pcm []byte) bool {
 	return false
 }
 
-func (v *neuralVoice) generate(text string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(v.ctx, v.cfg.TTSTimeout)
-	defer cancel()
-	interrupt := context.AfterFunc(ctx, v.cancel)
-	defer interrupt()
-	audio, err := v.source.Synthesize(ctx, text)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+// The provider has no word events. Map each estimated rune index back to a
+// UTF-8 word start before it can become a bookmark or a restart position.
+func wordOffsets(text string) []int {
+	offsets := make([]int, 0, utf8.RuneCountInString(text))
+	start, space := 0, true
+	for i, r := range text {
+		if space && !unicode.IsSpace(r) {
+			start = i
+		}
+		space = unicode.IsSpace(r)
+		offsets = append(offsets, start)
 	}
-	return audio, err
+	return offsets
 }
 
 func (v *neuralVoice) waitReady() error {
@@ -190,7 +251,7 @@ func (v *neuralVoice) waitReady() error {
 	}
 }
 
-func (v *neuralVoice) play(pcm []byte, part chunk.Chunk, word func(int)) error {
+func (v *neuralVoice) play(pcm []byte, offsets []int, word func(int)) error {
 	if err := v.ctx.Err(); err != nil {
 		return err
 	}
@@ -211,12 +272,6 @@ func (v *neuralVoice) play(pcm []byte, part chunk.Chunk, word func(int)) error {
 		v.player = nil
 		v.mu.Unlock()
 	}()
-	// Neither service provides word events. Interpolate over rune boundaries;
-	// the durable position is still advanced only after the entire passage plays.
-	offsets := make([]int, 0, utf8.RuneCountInString(part.Text))
-	for i := range part.Text {
-		offsets = append(offsets, i)
-	}
 	duration := time.Duration(len(pcm)) * time.Second / (2 * tts.SampleRate)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -247,14 +302,11 @@ func (v *neuralVoice) play(pcm []byte, part chunk.Chunk, word func(int)) error {
 				return v.ctx.Err()
 			}
 			elapsed += delta
-			if elapsed > v.cfg.TTSTimeout {
-				return context.DeadlineExceeded
-			}
 			if word != nil {
 				at := min(len(offsets)-1, int(elapsed*time.Duration(len(offsets))/duration))
-				if at != last {
-					word(int(part.StartByte) + offsets[at])
-					last = at
+				if offsets[at] != last {
+					word(offsets[at])
+					last = offsets[at]
 				}
 			}
 		}
@@ -271,6 +323,11 @@ func (v *neuralVoice) SetPaused(ctx context.Context, paused bool) error {
 		return err
 	}
 	v.paused = paused
+	if paused {
+		v.disarmLocked()
+	} else {
+		v.armLocked()
+	}
 	if v.player != nil {
 		if paused {
 			v.player.Pause()
@@ -295,7 +352,7 @@ func (v *neuralVoice) SetVolume(ctx context.Context, volume int) error {
 }
 
 func (v *neuralVoice) Stop(context.Context) error {
-	v.cancel()
+	v.cancel(nil)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.player != nil {
@@ -305,7 +362,7 @@ func (v *neuralVoice) Stop(context.Context) error {
 }
 
 func (v *neuralVoice) Close() {
-	v.cancel()
+	v.cancel(nil)
 	if local, ok := v.source.(*localVoice); ok {
 		local.Close()
 	}

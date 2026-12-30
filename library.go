@@ -225,6 +225,18 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 		writePlaybackSnapshot(w, 200, s)
 	case r.Method == "POST" && r.URL.Path == "/library/preview":
 		api.previewVoice(w, r)
+	case r.Method == "POST" && r.URL.Path == "/library/resume":
+		var selection playback.ResumeSelection
+		if err := readJSON(w, r, &selection); err != nil || selection.BookID == "" {
+			writeAPIError(w, ErrInvalidJSON)
+			return
+		}
+		s, err := api.playback.ResumeFor(selection)
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		writePlaybackSnapshot(w, http.StatusOK, s)
 	case r.Method == "PUT" && r.URL.Path == "/library/mini" && api.mini != nil:
 		var input struct {
 			Enabled *bool `json:"enabled"`
