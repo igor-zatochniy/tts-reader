@@ -5,6 +5,41 @@ const TextMap=require("./assets/navigation.js");
 const encode=text=>new TextEncoder().encode(text);
 const map=text=>new TextMap(text,encode(text));
 
+test("scrubbing through blank lines stays on the last word of the current chapter",()=>{
+  for(const gap of ["\n\n","\r\n\r\n","\n \t \n"," \u00a0\u2003\n\n"]){
+    const first="Глава 1\nПервая страница. Последняя.", second="Глава 2\nКінець.";
+    const book=map(first+gap+second+gap), next=encode(first+gap).length;
+    assert.equal(book.word(next-1),encode("Глава 1\nПервая страница. ").length);
+    assert.equal(book.word(next),next);
+    assert.equal(book.at(1),next+encode("Глава 2\n").length);
+    assert.equal(book.excerpt(book.at(1)),"Кінець.");
+    assert.equal(book.preview(book.bytes.length-1),"Глава 1 Первая страница. Последняя. Глава 2 Кінець.");
+    assert.equal(book.position(book.bytes.length),book.bytes.length);
+  }
+});
+
+test("word, preview and paragraph offsets respect Unicode spaces in UTF-8",()=>{
+  for(const gap of ["\u00a0","\u202f","\u2003","\u3000","\t"]){
+    const first="Вступ.\n"+gap, next=first+"Їжак 🦔"+gap;
+    const book=map(next+"біжить.\n"+gap+"Конец.");
+    const at=encode(next).length;
+    assert.equal(book.word(at+3),at);
+    assert.equal(book.excerpt(at,6),"біжить…");
+    assert.equal(book.preview(encode(first+"Їжак 🦔").length),"біжить. Конец.");
+    assert.equal(book.paragraph(0,1),encode(first).length);
+    assert.equal(book.paragraph(book.bytes.length,-1),encode(first).length);
+  }
+});
+
+test("page breaks preserve embedded UTF-8 BOM characters and offsets",()=>{
+  const first="Текст.\n", next="\uFEFFЇжак. ", text=first+next+"Кінець.";
+  const book=map(text), start=encode(first).length;
+  const parts=book.sentences(start,book.bytes.length);
+  assert.equal(parts.map(p=>p.segment).join(""),text.slice(first.length));
+  assert.equal(parts[0].word,start+3);
+  assert.equal(parts.at(-1).word,encode(first+next).length);
+});
+
 test("preview at EOF or in trailing whitespace reads the beginning without moving the cursor",()=>{
   const book=map(" ".repeat(400)+"Початок. Кінець.\r\n\r\n");
   const end=book.bytes.length;

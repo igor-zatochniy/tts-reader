@@ -523,7 +523,7 @@ function onPlayback(s){
 }
 function wordProgress(s){
   if(!selected || s.book_id!==selected.id || state!=="playing")return;
-  const previous=chapterIndex();
+  const previous=chapterIndex(), atStart=pos()===0;
   spoken=s.spoken_byte||s.current_byte;
   const now=performance.now();
   if(!lastSample)lastSample={at:pos(),now};
@@ -533,7 +533,7 @@ function wordProgress(s){
     lastSample={at:pos(),now};
   }
   rememberListening();
-  if(warming||previous!==chapterIndex()){warming=false;render();}
+  if(warming||previous!==chapterIndex()||atStart&&pos()>0){warming=false;render();}
   else updateDetail();
   if(!dragging&&!skipBatch)timebar(pos());
   updateMini();
@@ -592,6 +592,9 @@ function toggle(){
 async function seek(target,play=false,exact=false,remember=true){
   const at=exact?textMap.position(target):textMap.word(target);
   const previous=pos();
+  // A declined Play request must leave the saved position untouched.
+  // start() checks again after the asynchronous position update.
+  if(play&&at<selected.size&&!active())checkCloudPermission(prefs.voice);
   if(at===selected.size&&active())await stop();
   if(active())await restart(at,play);
   else{

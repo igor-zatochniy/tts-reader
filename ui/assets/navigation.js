@@ -66,7 +66,9 @@ class TextMap {
   constructor(text,bytes) {
     this.bytes=bytes;
     this.encoder=new TextEncoder();
-    this.decoder=new TextDecoder();
+    // Imports strip the file BOM. A U+FEFF at a page boundary still occupies
+    // three bytes in the book and must count towards the next sentence.
+    this.decoder=new TextDecoder("utf-8",{ignoreBOM:true});
     this.segmenter=new Intl.Segmenter(undefined,{granularity:"sentence"});
     this.points=[0];
     this.firstWord=0;
@@ -93,14 +95,34 @@ class TextMap {
   position(byte){
     return byte===this.bytes.length?byte:this.boundary(byte);
   }
-  word(byte){
+  space(at){
+    const lead=this.bytes[at];
+    if(lead<128)return lead<=32;
+    return /^\s/u.test(this.decoder.decode(this.bytes.subarray(at,at+4)));
+  }
+  skipSpaces(at){
+    while(at<this.bytes.length&&this.space(at)){
+      do{at++;}while((this.bytes[at]&192)===128);
+    }
+    return at;
+  }
+  word(byte,limit=Infinity){
+    // A timeline landing in whitespace belongs to the word on the left.
+    // Never jump to the next chapter or save an empty book-ending excerpt.
     const at=this.boundary(byte);
-    if(at===0)return 0;
     let i=at;
-    while(i>0 && this.bytes[i-1]>32 && i>at-128)i--;
-    if(i===at-128)return at;
-    while(i<this.bytes.length && this.bytes[i]<=32)i++;
-    return i===this.bytes.length?at:i;
+    while(i>0&&this.space(i)){
+      if(at-i>=limit)return at;
+      i=this.boundary(i-1);
+    }
+    const end=i;
+    while(i>0){
+      const prev=this.boundary(i-1);
+      if(this.space(prev))break;
+      if(end-prev>=128)return end;
+      i=prev;
+    }
+    return i;
   }
   // Interpolate within a block, so a chapter with longer words or a
   // different alphabet doesn't distort the timing of the rest of the book.
@@ -126,8 +148,8 @@ class TextMap {
     return letters.length>length?letters.slice(0,length).join("").trimEnd()+"…":text;
   }
   preview(byte){
-    const sample=byte<this.bytes.length?this.excerpt(byte,72):"";
-    return sample||this.excerpt(this.firstWord,72);
+    const start=this.skipSpaces(this.position(byte));
+    return this.excerpt(start<this.bytes.length?start:this.firstWord,72);
   }
   sentences(start,end){
     const result=[], parts=[];
@@ -151,7 +173,7 @@ class TextMap {
     // Grow only the missing side until we see a real break or the book edge.
     let left=8192,right=8192;
     for(;;){
-      const start=Math.min(at,this.word(Math.max(0,at-left)));
+      const start=this.word(Math.max(0,at-left),128);
       const end=at+right>=this.bytes.length?this.bytes.length:this.boundary(at+right);
       const list=this.sentences(start,end).filter(s=>s.word<s.end);
       const i=Math.max(0,list.findLastIndex(s=>s.word<=at));
@@ -166,8 +188,8 @@ class TextMap {
   pageBoundary(byte){
     if(byte<=0)return 0;
     if(byte>=this.bytes.length)return this.bytes.length;
-    const word=this.word(byte);
-    if(word-byte>1800)return this.boundary(byte);
+    const word=this.word(byte,1800);
+    if(byte-word>1800)return this.boundary(byte);
     const start=this.sentence(word,0,true);
     return Math.abs(start-byte)<=1800?start:word;
   }
@@ -177,13 +199,17 @@ class TextMap {
     const newline=n=>n===10||n===13;
     if(delta>0){
       while(i<b.length && !newline(b[i]))i++;
-      while(i<b.length && b[i]<=32)i++;
+      i=this.skipSpaces(i);
       return i<b.length?i:this.boundary(byte);
     }
     while(i>0 && !newline(b[i-1]))i--;
-    while(i>0 && b[i-1]<=32)i--;
+    while(i>0){
+      const prev=this.boundary(i-1);
+      if(!this.space(prev))break;
+      i=prev;
+    }
     while(i>0 && !newline(b[i-1]))i--;
-    while(i<b.length && b[i]<=32)i++;
+    i=this.skipSpaces(i);
     return i<b.length?i:0;
   }
 }
