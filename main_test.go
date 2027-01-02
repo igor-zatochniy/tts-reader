@@ -788,6 +788,20 @@ func TestRunReadsAndResumesBookWithDamagedBytes(t *testing.T) {
 	}
 }
 
+func TestRunPreviewKeepsWindowsLinesTogether(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "book.txt")
+	mustWriteFile(t, book, "Розділ 1\r\nБула ніч.\rІшов дощ.\nКінець.")
+	var stdout, stderr bytes.Buffer
+	if code := runWithOptions([]string{"-book", book, "-save", filepath.Join(dir, "save.json")}, &stdout, &stderr, testSpeaker(nil), false); code != 0 {
+		t.Fatalf("code=%d, stderr=%q", code, stderr.String())
+	}
+	// Повернення каретки стерло б початок рядка в консолі.
+	if strings.Contains(stdout.String(), "\r") || !strings.Contains(stdout.String(), "Розділ 1 Була ніч. Ішов дощ. Кінець.") {
+		t.Fatalf("попередній перегляд: %q", stdout.String())
+	}
+}
+
 func TestRunRejectsInvalidUTF8Book(t *testing.T) {
 	dir := t.TempDir()
 	book := filepath.Join(dir, "book.txt")

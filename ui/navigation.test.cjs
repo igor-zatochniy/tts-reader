@@ -73,6 +73,19 @@ test("a sentence can start more than 8192 bytes before the visible page",()=>{
   assert.equal(utf.sentence(36000),encode("Вступ. ").length);
 });
 
+test("a quote from widely spaced text is whole and has no broken characters",()=>{
+  for(let gap=20;gap<80;gap++){
+    const lines=Array.from({length:40},(_,i)=>"Розділ "+(i+1)+" ".repeat(gap)+(10*i+3));
+    const text=lines.join("\n"), book=map(text), words=text.replace(/\s+/g," ");
+    for(const length of [72,78,90]){
+      const quote=book.excerpt(0,length);
+      assert.ok(quote.endsWith("…")&&words.startsWith(quote.slice(0,-1)),quote);
+      assert.ok(Array.from(quote).length>length-10,quote);
+    }
+    assert.equal(book.excerpt(encode(lines.slice(0,-1).join("\n")+"\n").length),lines.at(-1).replace(/\s+/g," "));
+  }
+});
+
 test("English ordinal chapter headings continue past the twelfth",()=>{
   const names="Eleventh Twelfth Thirteenth Fourteenth Fifteenth Sixteenth Seventeenth Eighteenth Nineteenth Twentieth Twenty-first Twenty-second Thirtieth".split(" ");
   for(const article of ["","the "]){

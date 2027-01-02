@@ -188,7 +188,9 @@ func (v *neuralVoice) SpeakTracked(ctx context.Context, text string, word func(i
 		n := utf8.RuneCountInString(part.Text)
 		positions := offsets[:n]
 		offsets = offsets[n:]
-		if strings.TrimSpace(part.Text) == "" {
+		// A line of dashes or "* * *" has nothing to say. Its silence must not
+		// look like a voice that cannot read the book.
+		if !strings.ContainsFunc(part.Text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 			continue
 		}
 		if err = v.waitReady(); err != nil {

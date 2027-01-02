@@ -143,7 +143,10 @@ async function adoptPrefs() {
   const latest=await readPrefs(), theirs=cleanPrefs(latest.value);
   const merged=mergeSettings(syncedPrefs,ownPrefs(),theirs);
   defaultSpeech={voice:merged.voice,rate:merged.rate};
+  const speech=()=>{const p=selected&&prefs.profiles[selected.key];return [p?.voice,p?.rate];}, before=speech();
   Object.assign(prefs,merged,{voice:prefs.voice,rate:prefs.rate});
+  // Another window chose a new voice or speed for the book that is open here.
+  if(!equalValues(before,speech())){useSpeech(profile(selected));measuredSpeed=0;}
   syncedPrefs=structuredClone(theirs);
   for(const b of books){
     const saved=prefs.profiles[b.key];
@@ -421,15 +424,18 @@ function displayBook(b){
   for(const id of ["jacket","small"])cover($(id),b);
   if(mediaSession && window.MediaMetadata)mediaSession.metadata=new MediaMetadata({title:b.title,artist:b.author||"Folio"});
 }
+function useSpeech(settings){
+  prefs.voice=typeof settings.voice==="string"?settings.voice:defaultSpeech.voice;
+  if(voiceNames && !voiceNames.has(prefs.voice))prefs.voice="";
+  prefs.rate=Object.hasOwn(rates,settings.rate)?settings.rate:defaultSpeech.rate;
+}
 async function openBook(b){
   const opened=await api("/library/open?key="+b.key,"POST");
   if(active() && selected?.id!==opened.id)await stop();
   const snapshot=await api(base);
   selected=b;
   const settings=profile(b);
-  prefs.voice=typeof settings.voice==="string"?settings.voice:defaultSpeech.voice;
-  if(voiceNames && !voiceNames.has(prefs.voice))prefs.voice="";
-  prefs.rate=Object.hasOwn(rates,settings.rate)?settings.rate:defaultSpeech.rate;
+  useSpeech(settings);
   b.id=opened.id;
   b.position=opened.position;
   indexText(opened.text);
@@ -745,9 +751,15 @@ function showPanel(id,title) {
 }
 $("close").onclick=()=>panel.close();
 panel.onclose=()=>{sampleRequest?.abort();clearDraft();};
-panel.onclick=e=>{
-  if(e.target===panel){const r=panel.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)panel.close();}
-};
+function outsidePanel(e){
+  const r=panel.getBoundingClientRect();
+  return e.target===panel&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);
+}
+// Selecting text in a field can end outside the dialog, which also counts as a
+// click there. Close only when the press began outside, or a draft is lost.
+let pressedOutside=false;
+panel.onpointerdown=e=>{pressedOutside=outsidePanel(e);};
+panel.onclick=e=>{if(pressedOutside&&outsidePanel(e))panel.close();};
 function choices(title,labels,chosen,apply){
   $("choices").replaceChildren(...labels.map((label,i)=>{
     const b=element("button","",label);
@@ -974,7 +986,11 @@ window.ondragleave=e=>{if(!e.relatedTarget)$("dropScreen").hidden=true;};
 window.ondrop=e=>{
   e.preventDefault();$("dropScreen").hidden=true;
   const file=e.dataTransfer.files[0];
-  if(file){$("upload").click();selectFile(file);}
+  if(!file)return;
+  if(panel.open&&!$("edit").hidden){
+    $("imageFile").files=e.dataTransfer.files;
+    $("imageFile").onchange();
+  }else if(!panel.open||!$("add").hidden){$("upload").click();selectFile(file);}
 };
 $("add").onsubmit=e=>{
   e.preventDefault();
@@ -1058,7 +1074,8 @@ $("edit").onsubmit=e=>{
     }
     Object.assign(profile(b),changes);
     Object.assign(b,changes);
-    displayBook(selected);shelf();await persist();panel.close();
+    // Close first: a message about a failed save would vanish with the dialog.
+    displayBook(selected);shelf();panel.close();await persist();
   });
 };
 const scrollText=$("scrollText");
@@ -1104,10 +1121,14 @@ function fillPage(start,end){
       // A long sentence may still span pages. Resolve its start with the
       // same context used by the repeat button, not just the visible text.
       const firstOnPage=start>0&&!lines.length;
-      span.onclick=()=>command(async()=>{
-        setFollow(true);
-        await seek(firstOnPage?textMap.sentence(word):word,true,true);
-      });
+      span.onclick=()=>{
+        // Selecting a quote to copy is not a request to play from it.
+        if(!getSelection().isCollapsed)return;
+        command(async()=>{
+          setFollow(true);
+          await seek(firstOnPage?textMap.sentence(word):word,true,true);
+        });
+      };
       lines.push({start:from,end,span});
     }
     fragment.append(span);

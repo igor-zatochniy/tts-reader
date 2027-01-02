@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -226,6 +228,37 @@ func TestServerShutdownCancelsVoiceDiscovery(t *testing.T) {
 	}
 	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
 		t.Fatalf("неочікувана помилка server.Serve: %v", err)
+	}
+}
+
+func TestServeDoesNotAnnounceABusyAddress(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var stdout, stderr bytes.Buffer
+	code := runServe([]string{"-addr", listener.Addr().String()}, &stdout, &stderr, testSpeaker(nil), nil, false)
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), listener.Addr().String()) {
+		t.Fatalf("code=%d, stdout=%q, stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestServeAnnouncesTheChosenPort(t *testing.T) {
+	stdout, output := io.Pipe()
+	go runServe([]string{"-addr", "127.0.0.1:0"}, output, io.Discard, testSpeaker(nil), nil, false)
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, link, _ := strings.Cut(strings.TrimSpace(line), " on ")
+	resp, err := http.Get(link)
+	if err != nil {
+		t.Fatalf("посилання %q не працює: %v", link, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("посилання %q: %d", link, resp.StatusCode)
 	}
 }
 

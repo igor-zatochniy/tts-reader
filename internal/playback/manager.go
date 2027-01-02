@@ -222,15 +222,15 @@ func NewManager(engines EngineFactory, ttsTimeout time.Duration, events *EventBr
 }
 
 func NewManagerWithProgress(engines EngineFactory, ttsTimeout time.Duration, events *EventBroker, progressStore ProgressStore) *PlaybackManager {
+	if events == nil {
+		events = NewEventBroker()
+	}
 	return newManagerWithEventStream(engines, ttsTimeout, events, progressStore)
 }
 
 func newManagerWithEventStream(engines EngineFactory, ttsTimeout time.Duration, events playbackEventStream, progressStore ProgressStore) *PlaybackManager {
 	if progressStore == nil {
 		progressStore = progress.JSONProgressStore{}
-	}
-	if events == nil {
-		events = NewEventBroker()
 	}
 	m := &PlaybackManager{
 		controlMu:  make(controlGate, 1),
@@ -774,7 +774,7 @@ func (m *PlaybackManager) runPlayback(session *playbackSession, book bookpkg.Boo
 				}
 				m.mu.Lock()
 				if m.active == session && m.state == Playing && m.currentChunkStart == chunk.StartByte {
-					m.spokenByte = chunk.StartByte + int64(offset)
+					m.spokenByte = chunk.BookByte(offset)
 					m.publishLocked("speech.progress")
 				}
 				m.mu.Unlock()
@@ -1010,11 +1010,14 @@ func (m *PlaybackManager) markDurablePosition(sessionID uint64, pos int64) {
 }
 
 func (m *PlaybackManager) snapshotLocked() PlaybackSnapshot {
-	total := m.book.Size
+	percent := 0.0 // Поки книгу не вибрано, прогресу немає.
+	if m.book.ID != "" {
+		percent = progress.Percent(m.currentByte, m.book.Size)
+	}
 	return PlaybackSnapshot{
 		State:           m.state,
 		BookID:          m.book.ID,
-		ProgressPercent: progress.Percent(m.currentByte, total),
+		ProgressPercent: percent,
 		CurrentByte:     m.currentByte,
 		SpokenByte:      m.spokenByte,
 		Voice:           m.voice,

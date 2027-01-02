@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -128,6 +129,28 @@ func TestNeuralIncompletePartIsFatal(t *testing.T) {
 	})
 	if err := v.Speak(t.Context(), strings.Repeat("слово ", 60)+"МАРКЕР."); !errors.Is(err, tts.ErrIncomplete) {
 		t.Fatalf("silence before a second part must prevent a checkpoint: %v", err)
+	}
+}
+
+func TestNeuralSkipsSeparators(t *testing.T) {
+	v := newNeural(nil, tts.Config{TTSTimeout: time.Minute})
+	defer v.Close()
+	var sent []string
+	v.source = fakeSource(func(_ context.Context, text string) ([]byte, error) {
+		sent = append(sent, strings.TrimSpace(text))
+		pcm := make([]byte, tts.SampleRate*40)
+		pcm[0] = 100
+		return pcm, nil
+	})
+	v.audio = func([]byte) (audioPlayer, error) { return &instantAudio{}, nil }
+	// Моделі нічого вимовити в рядку з рисок або зірочок, тому тиша тут не помилка голосу.
+	for _, text := range []string{strings.Repeat("-", 72) + "\n\n", "  * * *\n", "…", "1914", "Кінець."} {
+		if err := v.Speak(t.Context(), text); err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+	}
+	if !slices.Equal(sent, []string{"1914", "Кінець."}) {
+		t.Fatalf("надіслано %q", sent)
 	}
 }
 

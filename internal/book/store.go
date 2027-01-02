@@ -131,7 +131,7 @@ func (s *BookStore) AddContext(ctx context.Context, req AddRequest) (Book, error
 
 	s.next++
 	book := Book{
-		ID:        fmt.Sprintf("book-%d", s.next),
+		ID:        bookID(s.next),
 		Title:     title,
 		Path:      absPath,
 		SaveFile:  progressPathInDir(s.progressDir, absPath),
@@ -144,13 +144,18 @@ func (s *BookStore) AddContext(ctx context.Context, req AddRequest) (Book, error
 	return book, nil
 }
 
+func bookID(n int64) string { return fmt.Sprintf("book-%d", n) }
+
+// List повертає книги в порядку реєстрації: порядок map у Go щоразу інший.
 func (s *BookStore) List() []Book {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	books := make([]Book, 0, len(s.books))
-	for _, book := range s.books {
-		books = append(books, book)
+	for n := int64(1); n <= s.next; n++ {
+		if book, ok := s.books[bookID(n)]; ok {
+			books = append(books, book)
+		}
 	}
 	return books
 }

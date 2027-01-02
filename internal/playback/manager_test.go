@@ -1501,6 +1501,60 @@ func TestRestartKeepsCurrentWordAndPause(t *testing.T) {
 	}
 }
 
+type wordVoice struct {
+	trackedTestVoice
+	word string
+}
+
+func (v *wordVoice) SpeakTracked(ctx context.Context, text string, word func(int)) error {
+	word(strings.Index(text, v.word))
+	close(v.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestRestartFindsTheWordAfterDamagedBytes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	voices := make(chan *wordVoice, 2)
+	m := NewManager(func(tts.Config) tts.Engine {
+		v := &wordVoice{trackedTestVoice: trackedTestVoice{started: make(chan struct{})}, word: "Їжак"}
+		voices <- v
+		return v
+	}, time.Second, NewEventBroker())
+	defer m.Stop(ctx)
+	// Голос бачить U+FFFD на три байти замість кожного пошкодженого, а справжній \uFFFD лишається собою.
+	text := "Пер\xffше \xfe\xfe речення \uFFFD. Їжак біжить лісом."
+	want := int64(strings.Index(text, "Їжак"))
+	b := mustBook(t, writeTempBook(t, text))
+	if _, err := m.Start(b, StartRequest{BookID: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-(<-voices).started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if got := m.Snapshot().SpokenByte; got != want {
+		t.Fatalf("слово на позиції %d, очікував %d", got, want)
+	}
+	s, err := m.RestartContext(ctx, StartRequest{BookID: b.ID, Voice: "Other voice"}, nil, false)
+	if err != nil || s.CurrentByte != want {
+		t.Fatalf("restart: %+v %v", s, err)
+	}
+}
+
+func TestManagerWithoutABook(t *testing.T) {
+	m := NewManager(func(tts.Config) tts.Engine { return &testEngine{} }, time.Second, nil)
+	if s := m.Snapshot(); s.State != Stopped || s.ProgressPercent != 0 {
+		t.Fatalf("без книги прогресу немає: %+v", s)
+	}
+	b := mustBook(t, writeTempBook(t, "Книга."))
+	if s, err := m.SetPosition(b, b.Size); err != nil || s.ProgressPercent != 100 {
+		t.Fatalf("кінець книги: %+v %v", s, err)
+	}
+}
+
 func TestTransientWordNeverReplacesSavedPosition(t *testing.T) {
 	voice := &trackedTestVoice{started: make(chan struct{})}
 	manager := NewManager(func(tts.Config) tts.Engine { return voice }, time.Second, NewEventBroker())

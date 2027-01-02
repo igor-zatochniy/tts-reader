@@ -21,6 +21,20 @@ type Chunk struct {
 	Text      string
 	StartByte int64
 	EndByte   int64
+	damaged   []int // Зміщення в Text, де U+FFFD замінює один пошкоджений байт книги.
+}
+
+// BookByte переводить зміщення в Text у позицію книги. У Text пошкоджений байт
+// займає три байти, тому просте додавання до StartByte вело б на інше слово.
+func (c Chunk) BookByte(offset int) int64 {
+	pos := c.StartByte + int64(offset)
+	for _, at := range c.damaged {
+		if at >= offset {
+			break
+		}
+		pos -= int64(utf8.RuneLen(utf8.RuneError) - 1)
+	}
+	return pos
 }
 
 type ChunkReader interface {
@@ -105,10 +119,12 @@ func (r *StreamingReader) Next() (Chunk, error) {
 		items = items[:cut]
 	}
 
+	text, damaged := chunkRunesToString(items)
 	chunk := Chunk{
-		Text:      chunkRunesToString(items),
+		Text:      text,
 		StartByte: items[0].startByte,
 		EndByte:   items[len(items)-1].startByte + int64(items[len(items)-1].size),
+		damaged:   damaged,
 	}
 	r.buffer = items[:0]
 	return chunk, nil
@@ -137,17 +153,21 @@ func (r *StreamingReader) peek() []rune {
 	return []rune(string(data))
 }
 
-func chunkRunesToString(items []chunkRune) string {
+func chunkRunesToString(items []chunkRune) (string, []int) {
 	var builder strings.Builder
+	var damaged []int
 	totalSize := 0
 	for _, item := range items {
 		totalSize += item.size
 	}
 	builder.Grow(totalSize)
 	for _, item := range items {
+		if item.value == utf8.RuneError && item.size == 1 {
+			damaged = append(damaged, builder.Len())
+		}
 		builder.WriteRune(item.value)
 	}
-	return builder.String()
+	return builder.String(), damaged
 }
 
 func FindPhraseOffset(path string, phrase string) (int64, bool, error) {
@@ -269,5 +289,5 @@ func PreviewTextFromFile(path string, start int64, limit int) (string, error) {
 		builder.Grow(item.size)
 		builder.WriteRune(item.value)
 	}
-	return strings.ReplaceAll(builder.String(), "\n", " "), nil
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(builder.String()), nil
 }

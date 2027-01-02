@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -282,4 +283,23 @@ func writeBook(t *testing.T, content string) string {
 		t.Fatalf("не вдалося записати книгу: %v", err)
 	}
 	return path
+}
+
+func TestBookStoreListsBooksInRegistrationOrder(t *testing.T) {
+	store := NewStoreWithProgressDir(filepath.Join(t.TempDir(), "progress"))
+	var want []string
+	for i := range 12 {
+		book, err := store.Add(AddRequest{Path: writeBook(t, strings.Repeat("Книга. ", i+1))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, book.ID)
+	}
+	var got []string
+	for _, book := range store.List() {
+		got = append(got, book.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("порядок книг %v, очікував %v", got, want)
+	}
 }

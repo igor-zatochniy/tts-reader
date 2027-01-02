@@ -76,6 +76,15 @@ func runServe(args []string, stdout, stderr io.Writer, makeSpeaker tts.SpeakerFa
 		return 2
 	}
 
+	// Посилання друкуємо лише для адреси, яку справді зайнято; порт 0 вибирає система.
+	listener, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка: не вдалося відкрити адресу %s: %v\n", cfg.Addr, err)
+		return 1
+	}
+	defer listener.Close()
+	addr := listener.Addr().String()
+
 	events := playback.NewEventBroker()
 	engines := newPlaybackEngines(makeSpeaker, voices)
 	token, err := generateAPIToken()
@@ -86,14 +95,14 @@ func runServe(args []string, stdout, stderr io.Writer, makeSpeaker tts.SpeakerFa
 	api := NewLocalAPI(book.NewStore(), playback.NewManager(engines, cfg.TTSTimeout, events), engines, token)
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
-	server := newLocalHTTPServer(cfg.Addr, api.Routes(), serveCtx)
+	server := newLocalHTTPServer(addr, api.Routes(), serveCtx)
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- server.ListenAndServe()
+		errCh <- server.Serve(listener)
 	}()
 
-	fmt.Fprintf(stdout, "Local TTS API listening on http://%s/?token=%s\n", cfg.Addr, token)
+	fmt.Fprintf(stdout, "Local TTS API listening on http://%s/?token=%s\n", addr, token)
 	if !enableSignals {
 		return waitHTTPServer(stderr, errCh)
 	}

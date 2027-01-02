@@ -143,9 +143,15 @@ class TextMap {
   }
   excerpt(byte,length=90){
     const at=this.word(byte);
-    const text=this.decoder.decode(this.bytes.subarray(at,at+length*4+4)).trim().replace(/\s+/gu," ");
-    const letters=Array.from(text);
-    return letters.length>length?letters.slice(0,length).join("").trimEnd()+"…":text;
+    // Indents and aligned columns shrink to single spaces, so look further
+    // until the quote is full. Never cut a character in half on the way.
+    for(let size=length*4+4;;size*=2){
+      const end=at+size<this.bytes.length?this.boundary(at+size):this.bytes.length;
+      const text=this.decoder.decode(this.bytes.subarray(at,end)).trim().replace(/\s+/gu," ");
+      const letters=Array.from(text);
+      if(letters.length>length)return letters.slice(0,length).join("").trimEnd()+"…";
+      if(end===this.bytes.length)return text;
+    }
   }
   preview(byte){
     const start=this.skipSpaces(this.position(byte));

@@ -257,7 +257,11 @@ func (api *LocalAPI) libraryRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, items)
 	case r.Method == "POST" && r.URL.Path == "/library/import":
 		title := strings.TrimSpace(r.URL.Query().Get("title"))
-		if title == "" || len(title) > 512 || !utf8.ValidString(title) {
+		if title == "" {
+			writeError(w, 400, "invalid_title", "Enter a title.")
+			return
+		}
+		if len(title) > 512 || !utf8.ValidString(title) {
 			writeError(w, 400, "invalid_title", "Enter a shorter title.")
 			return
 		}

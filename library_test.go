@@ -34,6 +34,19 @@ func TestLibraryPrivacyAndOfflineEditions(t *testing.T) {
 	}
 }
 
+func TestImportExplainsABadTitle(t *testing.T) {
+	api := newTestLocalAPI(t, nil)
+	api.shelf.dir = t.TempDir()
+	for title, want := range map[string]string{"": "Enter a title.", "%20%20": "Enter a title.", strings.Repeat("a", 513): "Enter a shorter title."} {
+		rec := performRawJSON(t, api.Routes(), "POST", "/library/import?title="+title, "Текст.")
+		body := rec.Body.String()
+		assertErrorCode(t, rec, 400, "invalid_title")
+		if !strings.Contains(body, want) {
+			t.Fatalf("назва %q: %s", title, body)
+		}
+	}
+}
+
 func TestLibraryCopiesAreBoundToContent(t *testing.T) {
 	api := newTestLocalAPI(t, nil)
 	api.shelf.dir = t.TempDir()
