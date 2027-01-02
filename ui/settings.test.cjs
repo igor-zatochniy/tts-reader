@@ -47,6 +47,14 @@ test("bookmarks added in both windows survive",()=>{
   assert.deepEqual(mergeSettings(base,mine,theirs).marks.map(m=>m.byte),[3,4,2,1]);
 });
 
+test("editing a bookmark from another window still counts as a change",()=>{
+  const mine=change({sort:"title"}), theirs=change({sort:"title",marks:[mark(3),...base.marks]});
+  const merged=mergeSettings(base,mine,theirs);
+  assert.ok(equalValues(merged,theirs));
+  merged.marks[0].note="Remember the bridge";
+  assert.ok(!equalValues(merged,theirs));
+});
+
 test("a rename and a note on the same bookmark survive in either order",()=>{
   const rename=change({marks:[mark(2,{name:"Ship",note:""}),mark(1)]});
   const annotate=change({marks:[mark(2,{name:"",note:"Remember the boat"}),mark(1)]});
